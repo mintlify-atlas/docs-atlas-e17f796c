@@ -1,0 +1,232 @@
+---
+title: "LibCowOrder Library"
+description: "Library for CoW Protocol order handling and EIP-712 hash computation"
+---
+
+The `LibCowOrder` library provides utilities for working with Gnosis Protocol v2 (CoW Protocol) orders. It handles the EIP-712 hashing of order data required for submitting orders to the CoW Protocol settlement contract.
+
+## Overview
+
+This library implements the order data structure and hashing functions for Gnosis Protocol v2 orders. It computes EIP-712 compliant signing hashes that are used to authenticate orders on the CoW Protocol.
+
+<Note>
+  CoW Protocol (Coincidence of Wants) is a fully permissionless trading protocol that leverages batch auctions to provide MEV protection and better prices for traders.
+</Note>
+
+## Structs
+
+### Data
+
+```solidity
+struct Data {
+    IERC20 sellToken;
+    IERC20 buyToken;
+    address receiver;
+    uint256 sellAmount;
+    uint256 buyAmount;
+    uint32 validTo;
+    bytes32 appData;
+    uint256 feeAmount;
+    bytes32 kind;
+    bool partiallyFillable;
+    bytes32 sellTokenBalance;
+    bytes32 buyTokenBalance;
+}
+```
+
+The complete data structure for a Gnosis Protocol order containing all parameters that must be signed for submission.
+
+<ParamField path="sellToken" type="IERC20">
+  The ERC20 token to be sold
+</ParamField>
+
+<ParamField path="buyToken" type="IERC20">
+  The ERC20 token to be bought
+</ParamField>
+
+<ParamField path="receiver" type="address">
+  The address that will receive the bought tokens
+</ParamField>
+
+<ParamField path="sellAmount" type="uint256">
+  The amount of sell tokens (in token's smallest unit)
+</ParamField>
+
+<ParamField path="buyAmount" type="uint256">
+  The amount of buy tokens expected (in token's smallest unit)
+</ParamField>
+
+<ParamField path="validTo" type="uint32">
+  Unix timestamp until which the order is valid
+</ParamField>
+
+<ParamField path="appData" type="bytes32">
+  Application-specific data that can be used to store metadata about the order
+</ParamField>
+
+<ParamField path="feeAmount" type="uint256">
+  The fee amount in sell token to be paid to the protocol
+</ParamField>
+
+<ParamField path="kind" type="bytes32">
+  The order kind - either "sell" or "buy" order type
+</ParamField>
+
+<ParamField path="partiallyFillable" type="bool">
+  Whether the order can be partially filled or must be filled completely
+</ParamField>
+
+<ParamField path="sellTokenBalance" type="bytes32">
+  The source from which the sell token balance is drawn (e.g., "erc20", "internal", "external")
+</ParamField>
+
+<ParamField path="buyTokenBalance" type="bytes32">
+  The destination to which the buy token balance is sent (e.g., "erc20", "internal")
+</ParamField>
+
+## Constants
+
+### TYPE_HASH
+
+```solidity
+bytes32 internal constant TYPE_HASH = 
+    hex"d5a25ba2e97094ad7d83dc28a6572da797d6b3e7fc6663bd93efb789fc17e489";
+```
+
+The EIP-712 type hash for the Order struct. This is computed as:
+
+```solidity
+keccak256(
+    "Order(" +
+        "address sellToken," +
+        "address buyToken," +
+        "address receiver," +
+        "uint256 sellAmount," +
+        "uint256 buyAmount," +
+        "uint32 validTo," +
+        "bytes32 appData," +
+        "uint256 feeAmount," +
+        "string kind," +
+        "bool partiallyFillable," +
+        "string sellTokenBalance," +
+        "string buyTokenBalance" +
+    ")"
+)
+```
+
+## Functions
+
+### hash
+
+```solidity
+function hash(
+    Data memory order,
+    bytes32 domainSeparator
+) internal pure returns (bytes32 orderDigest)
+```
+
+Computes the EIP-712 signing hash for the specified order.
+
+<ParamField path="order" type="Data">
+  The order data to hash
+</ParamField>
+
+<ParamField path="domainSeparator" type="bytes32">
+  The EIP-712 domain separator for the CoW Protocol settlement contract
+</ParamField>
+
+<ResponseField name="orderDigest" type="bytes32">
+  The 32-byte EIP-712 signing hash that should be signed by the order creator
+</ResponseField>
+
+<Note>
+  The function uses an optimized in-place hashing technique to compute the struct hash efficiently. It computes `keccak256("\x19\x01" || domainSeparator || structHash)` as per the EIP-712 specification.
+</Note>
+
+## Integration with CoW Protocol
+
+This library is designed to work with the CoW Protocol settlement contract. The typical flow is:
+
+1. **Create Order**: Construct a `Data` struct with your order parameters
+2. **Compute Hash**: Use `LibCowOrder.hash()` to compute the EIP-712 digest
+3. **Sign**: Sign the digest with your private key (EOA) or via EIP-1271 (smart contract)
+4. **Submit**: Submit the order and signature to the CoW Protocol API or settlement contract
+
+### Order Types
+
+The `kind` field determines the order type:
+
+- **Sell Order**: The `sellAmount` is exact, and you'll receive at least `buyAmount` of buy tokens
+- **Buy Order**: The `buyAmount` is exact, and you'll spend at most `sellAmount` of sell tokens
+
+### Balance Sources
+
+The `sellTokenBalance` and `buyTokenBalance` fields support different balance sources:
+
+- **`erc20`**: Standard ERC20 balance and transfer
+- **`internal`**: Use tokens already held by the settlement contract
+- **`external`**: Use Balancer Vault external balances (requires prior approval)
+
+## Usage Example
+
+```solidity
+import {LibCowOrder} from "./LibCowOrder.sol";
+import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
+
+// Create an order to sell 1000 USDC for at least 0.5 WETH
+LibCowOrder.Data memory order = LibCowOrder.Data({
+    sellToken: IERC20(usdcAddress),
+    buyToken: IERC20(wethAddress),
+    receiver: msg.sender,
+    sellAmount: 1000e6, // 1000 USDC (6 decimals)
+    buyAmount: 0.5e18,  // 0.5 WETH (18 decimals)
+    validTo: uint32(block.timestamp + 1 hours),
+    appData: bytes32(0),
+    feeAmount: 1e6, // 1 USDC fee
+    kind: keccak256("sell"),
+    partiallyFillable: false,
+    sellTokenBalance: keccak256("erc20"),
+    buyTokenBalance: keccak256("erc20")
+});
+
+// Compute the order digest
+bytes32 orderDigest = LibCowOrder.hash(order, domainSeparator);
+
+// Sign the digest (off-chain or via EIP-1271)
+bytes memory signature = signDigest(orderDigest);
+
+// Submit to CoW Protocol API or settlement contract
+submitOrder(order, signature);
+```
+
+## EIP-712 Domain Separator
+
+The domain separator must match the CoW Protocol settlement contract's domain separator. It typically includes:
+
+```solidity
+{
+    name: "Gnosis Protocol",
+    version: "v2",
+    chainId: block.chainid,
+    verifyingContract: settlementContractAddress
+}
+```
+
+<Warning>
+  Always ensure you're using the correct domain separator for the network and settlement contract version you're interacting with. Using an incorrect domain separator will result in invalid signatures.
+</Warning>
+
+## Security Considerations
+
+- **Validate Parameters**: Always validate order parameters before signing (amounts, tokens, receiver, deadlines)
+- **Check Approvals**: Ensure the settlement contract has sufficient allowance to spend your sell tokens
+- **Fee Awareness**: The `feeAmount` is in addition to the `sellAmount` for sell orders
+- **Deadline Management**: Use reasonable `validTo` values to prevent orders from being filled at unfavorable times
+- **Receiver Address**: Double-check the receiver address, especially if different from the order creator
+- **Partial Fills**: Understand the implications of `partiallyFillable` for your use case
+
+## Related Resources
+
+- [CoW Protocol Documentation](https://docs.cow.fi/)
+- [EIP-712: Typed structured data hashing and signing](https://eips.ethereum.org/EIPS/eip-712)
+- [Gnosis Protocol v2 Settlement Contract](https://github.com/cowprotocol/contracts)

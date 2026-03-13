@@ -1,0 +1,480 @@
+---
+title: "Hooks System"
+description: "Pre and post-hooks for CoW Protocol orders"
+---
+
+## Understanding Hooks
+
+Hooks are **authenticated operations** that execute before or after CoW Protocol order settlement. They enable users to compose complex DeFi operations into a single atomic transaction with their swap.
+
+<CardGroup cols={2}>
+  <Card title="Pre-Hooks" icon="arrow-right">
+    Execute **before** order settlement
+  </Card>
+  <Card title="Post-Hooks" icon="arrow-left">
+    Execute **after** order settlement
+  </Card>
+</CardGroup>
+
+## The Call Structure
+
+Hooks are defined as an array of `Call` structs, each representing a single operation:
+
+```solidity
+struct Call {
+    address target;          // Contract to call
+    uint256 value;           // ETH value to send
+    bytes callData;          // Encoded function call
+    bool allowFailure;       // Whether to allow this call to fail
+    bool isDelegateCall;     // Whether to use delegatecall
+}
+```
+
+### Call Parameters Explained
+
+<AccordionGroup>
+  <Accordion title="target">
+    The address of the contract to interact with. This could be a token contract, DeFi protocol, bridge, or any other smart contract.
+  </Accordion>
+  
+  <Accordion title="value">
+    The amount of ETH (in wei) to send with the call. Set to `0` for most operations.
+  </Accordion>
+  
+  <Accordion title="callData">
+    The ABI-encoded function signature and parameters. This is what determines which function gets called and with what arguments.
+    
+    ```typescript
+    const callData = fnCalldata(
+      'approve(address,uint256)',
+      ABI_CODER.encode(['address', 'uint256'], [spender, amount])
+    );
+    ```
+  </Accordion>
+  
+  <Accordion title="allowFailure">
+    If `true`, the call can fail without reverting the entire transaction. If `false`, any failure reverts everything.
+    
+    <Warning>
+    Use `allowFailure: true` carefully. Most hooks should use `false` to ensure atomic execution.
+    </Warning>
+  </Accordion>
+  
+  <Accordion title="isDelegateCall">
+    If `true`, uses `delegatecall` which executes the target contract's code in the context of the proxy. This is useful for libraries and stateless operations.
+    
+    <Note>
+    Delegatecalls are powerful but dangerous. Only use with trusted contracts like Weiroll VM.
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+## Pre-Hooks vs Post-Hooks
+
+### Pre-Hooks: Preparation Phase
+
+Pre-hooks execute **before** the order is settled. They prepare the conditions necessary for the swap to succeed.
+
+#### Common Use Cases
+
+<Steps>
+  <Step title="Token Acquisition">
+    Claim, unwrap, or borrow tokens that will be sold in the order
+  </Step>
+  
+  <Step title="Approvals">
+    Approve the CoW Protocol vault relayer to spend tokens
+  </Step>
+  
+  <Step title="State Setup">
+    Set up any required state before the swap executes
+  </Step>
+</Steps>
+
+#### Example: Claim and Swap
+
+Claim vested tokens right before swapping them:
+
+```typescript
+const calls: ICall[] = [
+  {
+    target: vestingContractAddr,
+    callData: fnCalldata(
+      'claim(address)',
+      ABI_CODER.encode(['address'], [userAddr])
+    ),
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+];
+
+const hooks = {
+  pre: [{
+    target: factory,
+    callData: hooksCalldata,
+    gasLimit: "1000000"
+  }]
+};
+```
+
+<Info>
+The tokens are claimed in the pre-hook, making them available for the swap that happens immediately after.
+</Info>
+
+### Post-Hooks: Action Phase
+
+Post-hooks execute **after** the order is settled. They operate on the tokens received from the swap.
+
+#### Common Use Cases
+
+<Steps>
+  <Step title="Token Transfer">
+    Bridge tokens to another chain or transfer to another address
+  </Step>
+  
+  <Step title="DeFi Integration">
+    Stake, lend, or provide liquidity with received tokens
+  </Step>
+  
+  <Step title="Compound Actions">
+    Execute a sequence of operations on the swap output
+  </Step>
+</Steps>
+
+#### Example: Swap and Bridge
+
+Automatically bridge tokens after swapping:
+
+```typescript
+const order: Order = {
+  sellToken: WETH,
+  buyToken: USDC,
+  receiver: proxyAddress, // Important: receive at proxy for post-hooks
+  // ...
+};
+
+const calls: ICall[] = [
+  // Approve the bridge
+  {
+    target: USDC,
+    callData: fnCalldata(
+      'approve(address,uint256)',
+      ABI_CODER.encode(['address', 'uint256'], [GNOSIS_CHAIN_BRIDGE, MaxUint256])
+    ),
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+  // Bridge the tokens
+  {
+    target: WEIROLL_ADDRESS,
+    callData: encodeWeirollExecuteCall(weirollCommands, state),
+    value: 0n,
+    isDelegateCall: true, // Weiroll uses delegatecall
+    allowFailure: false,
+  },
+];
+
+const hooks = {
+  post: [{
+    target: factory,
+    callData: hooksCalldata,
+    gasLimit: "2000000"
+  }]
+};
+```
+
+<Tip>
+**For post-hooks**, set the order's `receiver` to your proxy address so the swapped tokens arrive at the proxy where they can be operated on.
+</Tip>
+
+## Execution Flow
+
+Here's how hooks are executed during CoW Protocol settlement:
+
+```mermaid
+sequenceDiagram
+    participant User
+    participant CoW Protocol
+    participant Factory
+    participant Proxy
+    participant Implementation
+    
+    User->>CoW Protocol: Submit order with hooks
+    CoW Protocol->>Factory: Call pre-hooks
+    Factory->>Proxy: executeHooks()
+    Proxy->>Implementation: delegatecall
+    Implementation->>Implementation: Verify signature
+    Implementation->>Implementation: Check nonce
+    Implementation->>Implementation: Execute calls
+    Implementation-->>CoW Protocol: Pre-hooks complete
+    CoW Protocol->>CoW Protocol: Settle order
+    CoW Protocol->>Factory: Call post-hooks
+    Factory->>Proxy: executeHooks()
+    Proxy->>Implementation: delegatecall
+    Implementation->>Implementation: Execute calls
+    Implementation-->>User: Complete
+```
+
+### Detailed Execution Steps
+
+<Steps>
+  <Step title="Signature Verification">
+    The implementation verifies the user's signature on the hooks
+    
+    ```solidity
+    function executeHooks(
+        Call[] calldata calls, 
+        bytes32 nonce, 
+        uint256 deadline, 
+        bytes calldata signature
+    ) external {
+        address admin = _admin();
+        (bool authorized) = LibAuthenticatedHooks.authenticateHooks(
+            calls, nonce, deadline, admin, signature, domainSeparator()
+        );
+        if (!authorized) {
+            revert InvalidSignature();
+        }
+        _executeCalls(calls, nonce);
+    }
+    ```
+  </Step>
+  
+  <Step title="Deadline Check">
+    Ensures the hooks haven't expired
+    
+    ```solidity
+    function verifyDeadline(uint256 deadline) internal view {
+        if (block.timestamp > deadline) {
+            revert DeadlineElapsed();
+        }
+    }
+    ```
+  </Step>
+  
+  <Step title="Nonce Consumption">
+    Marks the nonce as used to prevent replay attacks
+    
+    ```solidity
+    function _useNonce(bytes32 _nonce) internal {
+        if (_isNonceUsed(_nonce)) revert NonceAlreadyUsed();
+        _state().nonces.set(uint256(_nonce));
+    }
+    ```
+  </Step>
+  
+  <Step title="Call Execution">
+    Executes each call in sequence
+    
+    ```solidity
+    function executeCalls(Call[] calldata calls) internal {
+        for (uint256 i = 0; i < calls.length;) {
+            Call memory call = calls[i];
+            bool success;
+            bytes memory ret;
+            if (call.isDelegateCall) {
+                (success, ret) = call.target.delegatecall(call.callData);
+            } else {
+                (success, ret) = call.target.call{value: call.value}(call.callData);
+            }
+            if (!success && !call.allowFailure) {
+                assembly ("memory-safe") {
+                    revert(add(ret, 0x20), mload(ret))
+                }
+            }
+            unchecked { ++i; }
+        }
+    }
+    ```
+  </Step>
+</Steps>
+
+## Advanced: Using Delegatecall with Weiroll
+
+Weiroll is a powerful library that enables **dynamic execution** where call parameters can depend on previous results.
+
+### Why Weiroll?
+
+When bridging swapped tokens, you don't know the exact output amount until the swap executes. Weiroll solves this:
+
+```typescript
+const weirollCommands = [
+  // Get the balance of USDC at the proxy
+  encodeCommand(
+    fnSelector('balanceOf(address)'),
+    encodeFlag(false, false, CallType.StaticCall),
+    encodeInput(
+      encodeInputArg(true, 0), // Read proxy address from state[0]
+      END_OF_ARGS, END_OF_ARGS, END_OF_ARGS, END_OF_ARGS, END_OF_ARGS
+    ),
+    encodeInputArg(true, 1), // Store result in state[1]
+    USDC
+  ),
+  // Bridge that exact balance
+  encodeCommand(
+    fnSelector('relayTokens(address,address,uint256)'),
+    encodeFlag(false, false, CallType.Call),
+    encodeInput(
+      encodeInputArg(true, 2), // Token from state[2]
+      encodeInputArg(true, 0), // Recipient from state[0]
+      encodeInputArg(true, 1), // Amount from state[1] (balance)
+      END_OF_ARGS, END_OF_ARGS, END_OF_ARGS
+    ),
+    END_OF_ARGS,
+    GNOSIS_CHAIN_BRIDGE
+  ),
+];
+
+const state = [
+  hexZeroPad(proxyAddress, 32),  // state[0]: proxy address
+  '0x',                           // state[1]: will store balance
+  hexZeroPad(USDC, 32),          // state[2]: USDC address
+];
+```
+
+<Warning>
+**Delegatecall Security**: Only use delegatecall with trusted code like Weiroll. Malicious delegatecalls can completely compromise your proxy.
+</Warning>
+
+## Multiple Hooks in Sequence
+
+You can execute multiple operations atomically:
+
+```typescript
+const calls: ICall[] = [
+  // 1. Approve spending
+  {
+    target: TOKEN_A,
+    callData: approveCalldata,
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+  // 2. Deposit to protocol
+  {
+    target: LENDING_PROTOCOL,
+    callData: depositCalldata,
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+  // 3. Claim rewards
+  {
+    target: LENDING_PROTOCOL,
+    callData: claimCalldata,
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+];
+```
+
+All three operations execute atomically - if any fails (and `allowFailure` is `false`), the entire transaction reverts.
+
+## Gas Estimation
+
+Always estimate gas for your hooks:
+
+```typescript
+const gasLimit = (
+  await estimateGasForExecuteHooks(
+    provider,
+    factory,
+    hooksCalldata,
+    setupState,      // Function to setup state for estimation
+    teardownState    // Function to cleanup after estimation
+  )
+).toString();
+
+const hooks = {
+  post: [{ target: factory, callData: hooksCalldata, gasLimit }]
+};
+```
+
+<Info>
+CoW Protocol requires accurate gas limits for hooks. Overestimate slightly to ensure execution succeeds.
+</Info>
+
+## Creating Hooks with the SDK
+
+The COW Shed SDK simplifies hook creation:
+
+```typescript
+import { CowShedSdk, ICall } from '@cowprotocol/cow-shed';
+
+// 1. Initialize SDK
+const shedSdk = new CowShedSdk({
+  factoryAddress: factory,
+  implementationAddress: implementation,
+  chainId: 1,
+  proxyCreationCode: proxyInitCode,
+});
+
+// 2. Define calls
+const calls: ICall[] = [/* your operations */];
+
+// 3. Create nonce
+const nonce = ethers.encodeBytes32String('unique-nonce');
+
+// 4. Set deadline
+const validTo = Math.floor(Date.now() / 1000) + 7200; // 2 hours
+
+// 5. Generate hash to sign
+const hashToSign = shedSdk.hashToSignWithUser(
+  calls,
+  nonce,
+  BigInt(validTo),
+  userAddr
+);
+
+// 6. Sign
+const signature = user.signingKey.sign(hashToSign);
+const encodedSignature = CowShedSdk.encodeEOASignature(
+  BigInt(signature.r),
+  BigInt(signature.s),
+  signature.v
+);
+
+// 7. Encode for factory
+const hooksCalldata = CowShedSdk.encodeExecuteHooksForFactory(
+  calls,
+  nonce,
+  BigInt(validTo),
+  userAddr,
+  encodedSignature
+);
+```
+
+## Best Practices
+
+<CardGroup cols={2}>
+  <Card title="Use Unique Nonces" icon="hashtag">
+    Generate unique nonces for each hook execution to prevent replays
+  </Card>
+  
+  <Card title="Set Reasonable Deadlines" icon="clock">
+    Give enough time for execution but not so long that signatures become stale
+  </Card>
+  
+  <Card title="Test Thoroughly" icon="vial">
+    Always test hooks on testnets before using on mainnet
+  </Card>
+  
+  <Card title="Estimate Gas Accurately" icon="gauge">
+    Include buffer in gas estimates to account for state changes
+  </Card>
+</CardGroup>
+
+<Warning>
+**Security Checklist:**
+- ✅ Verify all target addresses are correct
+- ✅ Check callData is properly encoded
+- ✅ Ensure nonces are unique
+- ✅ Set appropriate deadlines
+- ✅ Use `allowFailure: false` for critical operations
+- ✅ Only delegatecall trusted contracts
+</Warning>
+
+Hooks unlock the full potential of COW Shed, enabling complex DeFi workflows to be composed with CoW Protocol trades in a single atomic transaction.

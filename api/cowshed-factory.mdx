@@ -1,0 +1,176 @@
+---
+title: "COWShedFactory Contract"
+description: "Factory contract for deploying COWShed proxies"
+---
+
+The `COWShedFactory` contract is responsible for deploying and managing COWShed proxy instances using deterministic CREATE2 deployment.
+
+## Constructor
+
+Creates a new COWShedFactory instance.
+
+```solidity
+constructor(address impl)
+```
+
+<ParamField path="impl" type="address" required>
+  The address of the COWShed implementation contract to use for all proxies
+</ParamField>
+
+<Warning>
+  The implementation address must contain contract code. The constructor will revert with `NoCodeAtImplementation()` if the address has no code.
+</Warning>
+
+**Errors:**
+- `NoCodeAtImplementation()` - If the implementation address has no code
+
+---
+
+## State Variables
+
+### implementation
+
+```solidity
+address public immutable implementation
+```
+
+The COWShed proxy implementation address set during construction.
+
+---
+
+### PROXY_CREATION_CODE
+
+```solidity
+bytes public constant PROXY_CREATION_CODE = type(COWShedProxy).creationCode
+```
+
+The deployment bytecode of a proxy as generated at compile time.
+
+---
+
+### ownerOf
+
+```solidity
+mapping(address => address) public ownerOf
+```
+
+Mapping of proxy address to owner address.
+
+---
+
+## Functions
+
+### initializeProxy
+
+Deploys a user proxy if not already deployed.
+
+```solidity
+function initializeProxy(address user) external
+```
+
+<ParamField path="user" type="address" required>
+  The user address to deploy the proxy for
+</ParamField>
+
+<Note>
+  This function uses CREATE2 for deterministic deployment. The proxy address can be predicted using the `proxyOf` function.
+</Note>
+
+**Emits:** `COWShedBuilt(address user, address shed)` if a new proxy is deployed
+
+---
+
+### executeHooks
+
+Executes hooks on a user proxy. Will deploy and initialize the user proxy at a deterministic address if one doesn't already exist.
+
+```solidity
+function executeHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    address user,
+    bytes calldata signature
+) external
+```
+
+<ParamField path="calls" type="Call[]" required>
+  Array of calls to execute on the user's proxy. Each Call contains:
+  - `target` (address): The contract to call
+  - `value` (uint256): ETH value to send
+  - `callData` (bytes): The call data
+  - `allowFailure` (bool): Whether to allow the call to fail
+  - `isDelegateCall` (bool): Whether to use delegatecall
+</ParamField>
+
+<ParamField path="nonce" type="bytes32" required>
+  Unique nonce to prevent replay attacks
+</ParamField>
+
+<ParamField path="deadline" type="uint256" required>
+  Unix timestamp after which the signature expires
+</ParamField>
+
+<ParamField path="user" type="address" required>
+  The user address whose proxy will execute the hooks
+</ParamField>
+
+<ParamField path="signature" type="bytes" required>
+  EIP-712 signature from the user authorizing the hook execution
+</ParamField>
+
+<Note>
+  This function will automatically deploy and initialize the proxy if it doesn't exist yet. Authorization checks are performed in the COWShed.executeHooks function.
+</Note>
+
+**Emits:** `COWShedBuilt(address user, address shed)` if a new proxy is deployed during execution
+
+---
+
+### proxyOf
+
+Returns the deterministic address where the user proxy will be or has been deployed.
+
+```solidity
+function proxyOf(address who) public view returns (address)
+```
+
+<ParamField path="who" type="address" required>
+  The user address to get the proxy address for
+</ParamField>
+
+<ResponseField name="return" type="address">
+  The deterministic proxy address for the given user
+</ResponseField>
+
+<Note>
+  This function computes the CREATE2 address using the user address as the salt. The same user address will always result in the same proxy address.
+</Note>
+
+---
+
+## Events
+
+### COWShedBuilt
+
+```solidity
+event COWShedBuilt(address user, address shed)
+```
+
+Emitted when a new COWShed proxy is deployed.
+
+<ParamField path="user" type="address">
+  The user address that owns the proxy
+</ParamField>
+
+<ParamField path="shed" type="address">
+  The deployed proxy contract address
+</ParamField>
+
+---
+
+## Errors
+
+- `InvalidSignature()` - Signature verification failed (thrown by COWShed.executeHooks)
+- `NoCodeAtImplementation()` - Implementation address has no code
+- `NonceAlreadyUsed()` - Nonce has been used before (thrown by COWShed.executeHooks)

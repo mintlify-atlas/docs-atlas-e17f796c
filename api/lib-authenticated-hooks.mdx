@@ -1,0 +1,268 @@
+---
+title: "LibAuthenticatedHooks Library"
+description: "Library for authenticating and executing hooks with EIP-712 signature validation"
+---
+
+The `LibAuthenticatedHooks` library provides utilities for authenticating hook execution requests using EIP-712 signatures. It supports both EOA (Externally Owned Account) and smart contract signers via EIP-1271, and handles the execution of authenticated calls.
+
+## Overview
+
+This library implements a secure authentication mechanism for executing arbitrary calls on behalf of users. It validates signatures against EIP-712 typed data, verifies deadlines, and executes calls with configurable failure handling.
+
+## Structs
+
+### Call
+
+```solidity
+struct Call {
+    address target;
+    uint256 value;
+    bytes callData;
+    bool allowFailure;
+    bool isDelegateCall;
+}
+```
+
+Represents a single call to be executed.
+
+<ParamField path="target" type="address">
+  The address of the contract to call
+</ParamField>
+
+<ParamField path="value" type="uint256">
+  The amount of ETH (in wei) to send with the call
+</ParamField>
+
+<ParamField path="callData" type="bytes">
+  The encoded function call data
+</ParamField>
+
+<ParamField path="allowFailure" type="bool">
+  Whether the call is allowed to fail without reverting the entire transaction
+</ParamField>
+
+<ParamField path="isDelegateCall" type="bool">
+  Whether to execute as a delegatecall instead of a regular call
+</ParamField>
+
+## Constants
+
+### EIP-712 Type Hashes
+
+```solidity
+bytes32 internal constant CALL_TYPE_HASH =
+    keccak256("Call(address target,uint256 value,bytes callData,bool allowFailure,bool isDelegateCall)");
+
+bytes32 internal constant EXECUTE_HOOKS_TYPE_HASH = keccak256(
+    "ExecuteHooks(Call[] calls,bytes32 nonce,uint256 deadline)Call(address target,uint256 value,bytes callData,bool allowFailure,bool isDelegateCall)"
+);
+```
+
+EIP-712 type hashes used for structured data hashing.
+
+### Magic Value
+
+```solidity
+bytes4 internal constant MAGIC_VALUE_1271 = 0x1626ba7e;
+```
+
+The magic value returned by EIP-1271 compliant contracts on successful signature validation.
+
+## Functions
+
+### authenticateHooks
+
+```solidity
+function authenticateHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    address user,
+    bytes calldata signature,
+    bytes32 domainSeparator
+) internal view returns (bool)
+```
+
+Authenticates a hook execution request by verifying the signature against the executing payload.
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to be executed
+</ParamField>
+
+<ParamField path="nonce" type="bytes32">
+  Unique nonce to prevent replay attacks
+</ParamField>
+
+<ParamField path="deadline" type="uint256">
+  Unix timestamp after which the signature is no longer valid
+</ParamField>
+
+<ParamField path="user" type="address">
+  The address of the user who signed the message
+</ParamField>
+
+<ParamField path="signature" type="bytes">
+  The signature to validate (65 bytes for EOA, variable for smart contracts)
+</ParamField>
+
+<ParamField path="domainSeparator" type="bytes32">
+  The EIP-712 domain separator for the contract
+</ParamField>
+
+<ResponseField name="return" type="bool">
+  Returns `true` if the signature is valid and the deadline has not elapsed, `false` otherwise
+</ResponseField>
+
+<Note>
+  This function automatically detects whether the signer is an EOA or a smart contract by checking the code size at the user address. For smart contracts, it uses EIP-1271 validation.
+</Note>
+
+### executeCalls
+
+```solidity
+function executeCalls(Call[] calldata calls) internal
+```
+
+Executes an array of authenticated calls sequentially.
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to execute
+</ParamField>
+
+<Note>
+  If a call fails and `allowFailure` is `false`, the entire transaction reverts with the original revert message. If `allowFailure` is `true`, execution continues to the next call.
+</Note>
+
+<Warning>
+  Delegatecalls execute in the context of the calling contract, which can be dangerous. Ensure that delegatecall targets are trusted.
+</Warning>
+
+### executeHooksMessageHash
+
+```solidity
+function executeHooksMessageHash(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline
+) internal pure returns (bytes32 hash)
+```
+
+Computes the EIP-712 `hashStruct` for an `ExecuteHooks` message.
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to be executed
+</ParamField>
+
+<ParamField path="nonce" type="bytes32">
+  Unique nonce for the message
+</ParamField>
+
+<ParamField path="deadline" type="uint256">
+  Deadline timestamp for the message
+</ParamField>
+
+<ResponseField name="hash" type="bytes32">
+  The computed struct hash
+</ResponseField>
+
+### verifyDeadline
+
+```solidity
+function verifyDeadline(uint256 deadline) internal view
+```
+
+Verifies that the current block timestamp has not exceeded the deadline.
+
+<ParamField path="deadline" type="uint256">
+  Unix timestamp to check against
+</ParamField>
+
+<Warning>
+  This function reverts with `DeadlineElapsed()` if the current block timestamp is greater than the deadline.
+</Warning>
+
+## EIP-712 Signature Validation Process
+
+The library implements a complete EIP-712 signature validation flow:
+
+1. **Deadline Verification**: First checks if the deadline has elapsed
+2. **Message Hash Construction**: Computes the EIP-712 hash of the structured data
+3. **Signer Type Detection**: Checks if the signer is a smart contract or EOA
+4. **Signature Validation**:
+   - For **EOAs**: Recovers the signer address using ECDSA and compares with the expected user
+   - For **Smart Contracts**: Calls the `isValidSignature` function per EIP-1271
+
+### EIP-712 Typed Data Structure
+
+```solidity
+ExecuteHooks({
+    calls: Call[],
+    nonce: bytes32,
+    deadline: uint256
+})
+
+Call({
+    target: address,
+    value: uint256,
+    callData: bytes,
+    allowFailure: bool,
+    isDelegateCall: bool
+})
+```
+
+## Errors
+
+### InvalidSignature
+
+```solidity
+error InvalidSignature()
+```
+
+Thrown when an EOA signature does not have the expected length of 65 bytes.
+
+### DeadlineElapsed
+
+```solidity
+error DeadlineElapsed()
+```
+
+Thrown when attempting to authenticate hooks after the deadline has passed.
+
+## Usage Example
+
+```solidity
+// Prepare calls
+Call[] memory calls = new Call[](1);
+calls[0] = Call({
+    target: targetContract,
+    value: 0,
+    callData: abi.encodeWithSelector(MyContract.someFunction.selector, arg1, arg2),
+    allowFailure: false,
+    isDelegateCall: false
+});
+
+bytes32 nonce = keccak256(abi.encodePacked(block.timestamp, user));
+uint256 deadline = block.timestamp + 1 hours;
+
+// Authenticate and execute
+bool isValid = LibAuthenticatedHooks.authenticateHooks(
+    calls,
+    nonce,
+    deadline,
+    user,
+    signature,
+    domainSeparator
+);
+
+if (isValid) {
+    LibAuthenticatedHooks.executeCalls(calls);
+}
+```
+
+## Security Considerations
+
+- Always use unique nonces to prevent replay attacks
+- Set reasonable deadlines to limit the validity window of signatures
+- Be extremely careful with delegatecalls as they execute in the caller's context
+- Validate that `allowFailure` is set appropriately for each call
+- Ensure the domain separator is unique to your contract and chain

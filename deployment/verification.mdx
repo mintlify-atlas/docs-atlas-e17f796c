@@ -1,0 +1,366 @@
+---
+title: "Contract Verification"
+description: "Verify deployed COW Shed contracts on block explorers"
+---
+
+## Overview
+
+After deploying COW Shed contracts, it's important to verify them on block explorers so users can read the contract code and interact with it directly. This guide covers both automated and manual verification methods.
+
+<Info>
+  Contract verification makes the source code publicly available on block explorers, allowing users to verify the contract's functionality and security.
+</Info>
+
+## Prerequisites
+
+Before verifying contracts, ensure you have:
+
+- Deployed the contracts to your target network
+- The deployment transaction hashes (from broadcast files)
+- An API key for the block explorer (for Etherscan-based explorers)
+- Access to the source repository with build artifacts
+
+## Automated Verification
+
+The recommended method is to use Forge's built-in verification tools.
+
+### Step 1: Set API Key
+
+For Etherscan-based block explorers, export your API key:
+
+```bash
+export ETHERSCAN_API_KEY='your-api-key-here'
+```
+
+<Note>
+  Not all block explorers require an API key. Some alternative explorers (like Blockscout) may work without one.
+</Note>
+
+### Step 2: Verify Each Contract
+
+Use `forge verify-contract` to verify each deployed contract:
+
+#### Verify COWShed
+
+```bash
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8 \
+  COWShed \
+  --guess-constructor-args
+```
+
+#### Verify COWShedFactory
+
+```bash
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  0x4f4350bf2c74aacd508d598a1ba94ef84378793d \
+  COWShedFactory \
+  --guess-constructor-args
+```
+
+#### Verify COWShedForComposableCoW
+
+```bash
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  0x6773d5aa31a1ead34127d564d6e258e66254ebdb \
+  COWShedForComposableCoW \
+  --guess-constructor-args
+```
+
+<Warning>
+  Make sure to replace the contract addresses with the actual deployment addresses for your network. The addresses shown above are examples from Gnosis Chain.
+</Warning>
+
+### Verification Parameters Explained
+
+| Parameter | Description |
+|-----------|-------------|
+| `--verifier etherscan` | Use Etherscan API for verification (works with Etherscan-compatible explorers) |
+| `--watch` | Monitor the verification status and wait for completion |
+| `--rpc-url` | RPC endpoint for the target network |
+| `--guess-constructor-args` | Automatically detect constructor arguments from the deployment transaction |
+
+## Manual Verification
+
+If automated verification fails, you can verify contracts manually through the block explorer's web interface.
+
+### Step 1: Generate Standard JSON Input
+
+The repository includes scripts to generate standard JSON input files for verification:
+
+```bash
+bash dev/generate-solc-standard-input.sh
+```
+
+This creates JSON files in the `dev/standard-json-input/` directory containing:
+- Complete source code
+- Compiler settings
+- Contract metadata
+
+### Step 2: Navigate to Block Explorer
+
+Go to your deployed contract on the block explorer and find the verification page. For example:
+
+- **Etherscan**: Click "Contract" tab → "Verify and Publish"
+- **Polygonscan**: Click "Contract" tab → "Verify and Publish"
+- **Arbiscan**: Click "Contract" tab → "Verify and Publish"
+
+### Step 3: Select Verification Method
+
+<Steps>
+  <Step title="Choose 'Standard JSON Input'">
+    On the verification page, select **"Solidity (Standard-Json-Input)"** as the verification method.
+  </Step>
+  
+  <Step title="Enter compiler version">
+    Check `foundry.toml` for the Solidity version:
+    ```toml
+    solc_version = "0.8.25"
+    ```
+    Enter `v0.8.25` (or the version from your config).
+  </Step>
+  
+  <Step title="Upload JSON file">
+    Upload the appropriate standard JSON input file from `dev/standard-json-input/`:
+    - `COWShed.json` - for COWShed contract
+    - `COWShedFactory.json` - for COWShedFactory contract  
+    - `COWShedForComposableCoW.json` - for COWShedForComposableCoW contract
+  </Step>
+  
+  <Step title="Submit for verification">
+    Click "Verify and Publish" and wait for the block explorer to process the verification.
+  </Step>
+</Steps>
+
+### Standard JSON Input Structure
+
+The standard JSON input includes:
+
+```json
+{
+  "language": "Solidity",
+  "sources": {
+    "src/COWShed.sol": {
+      "content": "// Contract source code..."
+    }
+    // ... all imported files
+  },
+  "settings": {
+    "optimizer": {
+      "enabled": true,
+      "runs": 1000000
+    },
+    "outputSelection": {
+      "*": {
+        "*": ["abi", "evm.bytecode"]
+      }
+    }
+  }
+}
+```
+
+## Verification on Different Networks
+
+### Etherscan-Compatible Networks
+
+Most networks use Etherscan-compatible explorers. Use the same verification commands with the appropriate RPC URL:
+
+<CodeGroup>
+```bash Ethereum Mainnet
+export ETHERSCAN_API_KEY='your-key'
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "https://eth.llamarpc.com" \
+  0xa2704cf562ad418bf0453f4b662ebf6a2489ed88 \
+  COWShed \
+  --guess-constructor-args
+```
+
+```bash Polygon
+export ETHERSCAN_API_KEY='your-polygonscan-key'
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "https://polygon-rpc.com" \
+  0xa2704cf562ad418bf0453f4b662ebf6a2489ed88 \
+  COWShed \
+  --guess-constructor-args
+```
+
+```bash Arbitrum
+export ETHERSCAN_API_KEY='your-arbiscan-key'
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "https://arb1.arbitrum.io/rpc" \
+  0xa2704cf562ad418bf0453f4b662ebf6a2489ed88 \
+  COWShed \
+  --guess-constructor-args
+```
+
+```bash Base
+export ETHERSCAN_API_KEY='your-basescan-key'
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "https://mainnet.base.org" \
+  0xa2704cf562ad418bf0453f4b662ebf6a2489ed88 \
+  COWShed \
+  --guess-constructor-args
+```
+</CodeGroup>
+
+### Blockscout-Based Networks
+
+For Blockscout explorers (like Gnosis Chain), you may not need an API key:
+
+```bash
+forge verify-contract \
+  --verifier blockscout \
+  --watch \
+  --rpc-url "https://rpc.gnosischain.com" \
+  0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8 \
+  COWShed \
+  --guess-constructor-args
+```
+
+## Troubleshooting
+
+### Constructor Arguments Not Found
+
+If `--guess-constructor-args` fails, manually specify constructor arguments:
+
+```bash
+# For COWShedFactory (requires COWShed address)
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  --constructor-args $(cast abi-encode "constructor(address)" "0xa2704cf562ad418bf0453f4b662ebf6a2489ed88") \
+  0x312f92fe5f1710408b20d52a374fa29e099cfa86 \
+  COWShedFactory
+```
+
+```bash
+# For COWShedForComposableCoW (requires ComposableCoW address)
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  --constructor-args $(cast abi-encode "constructor(address)" "0xfdaFc9d1902f4e0b84f65F49f244b32b31013b74") \
+  0x6773d5aa31a1ead34127d564d6e258e66254ebdb \
+  COWShedForComposableCoW
+```
+
+### Verification API Rate Limits
+
+If you hit rate limits:
+
+1. Wait a few minutes before retrying
+2. Remove `--watch` flag and check status manually
+3. Use manual verification through the web interface
+
+### Compiler Version Mismatch
+
+Ensure the Solidity version matches exactly:
+
+```bash
+# Check version in foundry.toml
+cat foundry.toml | grep solc_version
+
+# Specify version explicitly
+forge verify-contract \
+  --compiler-version "v0.8.25+commit.b61c2a91" \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  <address> \
+  <contract-name>
+```
+
+### Bytecode Mismatch
+
+If bytecode doesn't match:
+
+1. Ensure you're using the exact same compiler settings
+2. Check that optimizer settings match (`foundry.toml`)
+3. Verify you're using the correct source code version
+4. Try manual verification with standard JSON input
+
+## Post-Verification
+
+After successful verification:
+
+<Steps>
+  <Step title="Check contract on explorer">
+    Visit the contract page to confirm source code is visible.
+  </Step>
+  
+  <Step title="Test read functions">
+    Use the block explorer's "Read Contract" interface to test view functions.
+  </Step>
+  
+  <Step title="Update documentation">
+    Add verified contract links to your documentation and `networks.json`.
+  </Step>
+  
+  <Step title="Commit broadcast files">
+    Commit the deployment broadcast files to the repository:
+    ```bash
+    git add broadcast/
+    git commit -m "Add deployment for <network-name>"
+    ```
+  </Step>
+</Steps>
+
+## Verification Checklist
+
+Use this checklist when verifying contracts on a new network:
+
+- [ ] Contracts deployed successfully
+- [ ] API key obtained (if required)
+- [ ] COWShed contract verified
+- [ ] COWShedFactory contract verified  
+- [ ] COWShedForComposableCoW verified (if deployed)
+- [ ] Contract source code visible on explorer
+- [ ] Read functions accessible on explorer
+- [ ] Deployment addresses added to `networks.json`
+- [ ] Broadcast files committed to repository
+
+## API Key Resources
+
+Get API keys from these block explorers:
+
+| Network | Explorer | API Key Page |
+|---------|----------|-------------|
+| Ethereum | Etherscan | [etherscan.io/myapikey](https://etherscan.io/myapikey) |
+| Polygon | Polygonscan | [polygonscan.com/myapikey](https://polygonscan.com/myapikey) |
+| Arbitrum | Arbiscan | [arbiscan.io/myapikey](https://arbiscan.io/myapikey) |
+| Avalanche | Snowtrace | [snowtrace.io/myapikey](https://snowtrace.io/myapikey) |
+| Base | Basescan | [basescan.org/myapikey](https://basescan.org/myapikey) |
+| BNB Chain | BscScan | [bscscan.com/myapikey](https://bscscan.com/myapikey) |
+
+<Tip>
+  Most Etherscan API keys work across all Etherscan-family explorers (Etherscan, Polygonscan, Arbiscan, etc.).
+</Tip>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Network Deployments" icon="network-wired" href="/deployment/networks">
+    View all deployed contract addresses
+  </Card>
+  <Card title="Integration Guide" icon="code" href="/guides/integration">
+    Learn how to integrate COW Shed into your application
+  </Card>
+</CardGroup>

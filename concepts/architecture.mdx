@@ -1,0 +1,283 @@
+---
+title: "Architecture Overview"
+description: "Understanding the COW Shed system architecture"
+---
+
+## System Architecture
+
+COW Shed is built on a sophisticated proxy architecture that enables users to execute authenticated hooks for CoW Protocol orders. The system consists of three primary contracts working together to provide a secure, deterministic, and gas-efficient solution.
+
+### Core Components
+
+<CardGroup cols={3}>
+  <Card title="COWShed" icon="box">
+    The implementation contract containing all business logic
+  </Card>
+  <Card title="COWShedProxy" icon="clone">
+    User-owned ERC1967 transparent proxy instance
+  </Card>
+  <Card title="COWShedFactory" icon="industry">
+    Factory for deterministic proxy deployment
+  </Card>
+</CardGroup>
+
+## Proxy Pattern
+
+COW Shed uses the **ERC1967 transparent proxy pattern** to separate logic from state. Each user gets their own proxy instance that delegates calls to a shared implementation contract.
+
+### COWShedProxy Contract
+
+The proxy contract is minimal and gas-optimized, storing only the implementation address and admin:
+
+```solidity
+contract COWShedProxy is COWShedStorage, Proxy {
+    address internal immutable ADMIN;
+
+    constructor(address implementation, address admin_) {
+        ADMIN = admin_;
+        assembly {
+            sstore(IMPLEMENTATION_STORAGE_SLOT, implementation)
+        }
+    }
+
+    function _implementation() internal view override returns (address implementation) {
+        assembly {
+            implementation := sload(IMPLEMENTATION_STORAGE_SLOT)
+        }
+    }
+}
+```
+
+<Info>
+The `ADMIN` is stored as an **immutable** variable rather than in storage, saving gas on every admin check. The user's EOA or smart contract address is set as the admin during deployment.
+</Info>
+
+### COWShed Implementation
+
+The implementation contract contains all the business logic for:
+
+- **Hook execution** with signature verification
+- **Nonce management** using bitmap for gas efficiency
+- **Pre-signing** functionality for smart contract wallets
+- **Trusted executor** pattern for factory operations
+
+```solidity
+contract COWShed is ICOWAuthHook, COWShedStorage {
+    string public constant VERSION = "2.1.0";
+    
+    function executeHooks(
+        Call[] calldata calls, 
+        bytes32 nonce, 
+        uint256 deadline, 
+        bytes calldata signature
+    ) external {
+        address admin = _admin();
+        (bool authorized) = LibAuthenticatedHooks.authenticateHooks(
+            calls, nonce, deadline, admin, signature, domainSeparator()
+        );
+        if (!authorized) {
+            revert InvalidSignature();
+        }
+        _executeCalls(calls, nonce);
+    }
+}
+```
+
+## Deterministic Deployment with CREATE2
+
+One of the most powerful features of COW Shed is **deterministic address computation** using CREATE2. This allows users to know their proxy address before deployment and even receive funds at that address.
+
+### How CREATE2 Works in COW Shed
+
+The factory computes a user's proxy address using:
+
+1. Factory address (deployer)
+2. User address (salt)
+3. Proxy creation code with constructor arguments
+
+```solidity
+function proxyOf(address who) public view returns (address) {
+    bytes32 initCodeHash = keccak256(
+        abi.encodePacked(
+            PROXY_CREATION_CODE, 
+            abi.encode(implementation, who)
+        )
+    );
+    return address(
+        uint160(
+            uint256(
+                keccak256(
+                    abi.encodePacked(
+                        hex"ff", 
+                        address(this), 
+                        bytes32(uint256(uint160(who))), 
+                        initCodeHash
+                    )
+                )
+            )
+        )
+    );
+}
+```
+
+### Benefits of Deterministic Deployment
+
+<Steps>
+  <Step title="Pre-computation">
+    Users can compute their proxy address off-chain before any deployment
+  </Step>
+  <Step title="Lazy Deployment">
+    The proxy is only deployed when first needed, saving gas for users who never execute hooks
+  </Step>
+  <Step title="Receiver Address">
+    Users can set the proxy as the receiver for CoW Protocol orders, enabling post-hooks on received funds
+  </Step>
+  <Step title="Cross-chain Consistency">
+    Same user address results in the same proxy address across all EVM chains
+  </Step>
+</Steps>
+
+## Factory Contract
+
+The `COWShedFactory` manages proxy deployment and serves as a trusted executor:
+
+```solidity
+contract COWShedFactory {
+    address public immutable implementation;
+    mapping(address => address) public ownerOf;
+
+    function executeHooks(
+        Call[] calldata calls,
+        bytes32 nonce,
+        uint256 deadline,
+        address user,
+        bytes calldata signature
+    ) external {
+        address proxy = proxyOf(user);
+        // Deploy proxy if it doesn't exist
+        _initializeProxy(user, proxy);
+        // Execute hooks with signature verification
+        COWShed(payable(proxy)).executeHooks(calls, nonce, deadline, signature);
+    }
+
+    function _initializeProxy(address user, address proxy) internal returns (bool newlyDeployed) {
+        if (proxy.code.length == 0) {
+            COWShedProxy newProxy = new COWShedProxy{salt: bytes32(uint256(uint160(user)))}(
+                implementation, user
+            );
+            COWShed(payable(proxy)).initialize(address(this));
+            emit COWShedBuilt(user, address(newProxy));
+            ownerOf[proxy] = user;
+            newlyDeployed = true;
+        }
+    }
+}
+```
+
+<Note>
+The factory is set as the **trusted executor** during initialization, allowing it to execute hooks without signature verification during the CoW Protocol settlement process.
+</Note>
+
+## Storage Architecture
+
+COW Shed uses **namespaced storage** to avoid storage collisions in the proxy pattern:
+
+```solidity
+contract COWShedStorage {
+    struct State {
+        bool initialized;
+        address trustedExecutor;
+        LibBitmap.Bitmap nonces;
+        IPreSignStorage preSignStorage;
+    }
+
+    bytes32 internal constant STATE_STORAGE_SLOT = keccak256("COWShed.State");
+
+    function _state() internal pure returns (State storage state) {
+        bytes32 stateSlot = STATE_STORAGE_SLOT;
+        assembly {
+            state.slot := stateSlot
+        }
+    }
+}
+```
+
+The implementation address is stored in the **EIP-1967 standard slot**:
+
+```solidity
+bytes32 constant IMPLEMENTATION_STORAGE_SLOT = 
+    0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+```
+
+## Upgrade Mechanism
+
+Each user's proxy is **independently upgradeable** by the admin (user):
+
+```solidity
+function updateImplementation(address newImplementation) external onlyAdmin {
+    assembly {
+        sstore(IMPLEMENTATION_STORAGE_SLOT, newImplementation)
+    }
+    emit Upgraded(newImplementation);
+}
+```
+
+<Warning>
+Only the proxy admin (the user) can upgrade their own proxy. This gives users full control over which implementation version they use.
+</Warning>
+
+## Integration with CoW Protocol
+
+The architecture is specifically designed to work seamlessly with CoW Protocol's hooks system:
+
+1. **Pre-hooks**: Execute before order settlement (e.g., claim tokens, approve spending)
+2. **Post-hooks**: Execute after order settlement (e.g., bridge tokens, stake rewards)
+
+```typescript
+const hooks = {
+  pre: [{
+    target: factory,
+    callData: hooksCalldata,
+    gasLimit: "1000000"
+  }]
+};
+```
+
+## Security Considerations
+
+<AccordionGroup>
+  <Accordion title="Signature Verification">
+    All hook executions require valid signatures from the proxy admin, preventing unauthorized actions
+  </Accordion>
+  
+  <Accordion title="Nonce Management">
+    Nonces ensure hooks can only be executed once and allow users to revoke signed hooks
+  </Accordion>
+  
+  <Accordion title="Trusted Executor">
+    The factory is trusted to execute hooks during settlement but cannot execute arbitrary calls
+  </Accordion>
+  
+  <Accordion title="Admin Control">
+    Users maintain full control as the admin of their proxy, including upgrade capabilities
+  </Accordion>
+</AccordionGroup>
+
+## Diagram: Complete Flow
+
+```mermaid
+graph TD
+    A[User] -->|Signs hooks| B[CoW Protocol]
+    B -->|Settlement| C[Factory]
+    C -->|Compute address| D{Proxy exists?}
+    D -->|No| E[Deploy proxy with CREATE2]
+    D -->|Yes| F[Use existing proxy]
+    E --> G[Initialize proxy]
+    F --> G
+    G -->|Verify signature| H[COWShed Implementation]
+    H -->|Execute| I[Hook Calls]
+    I -->|Pre-hooks| J[Order Settlement]
+    J -->|Post-hooks| K[Final state]
+```
+
+This architecture provides users with a secure, gas-efficient way to execute complex DeFi operations in conjunction with CoW Protocol trading.

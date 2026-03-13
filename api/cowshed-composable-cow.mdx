@@ -1,0 +1,175 @@
+---
+title: "COWShedForComposableCoW Contract"
+description: "Specialized COWShed for ComposableCoW integration"
+---
+
+The `COWShedForComposableCoW` contract is a specialized version of COWShed that integrates with ComposableCoW by adding ERC-1271 signature forwarding capabilities.
+
+## Overview
+
+This contract extends the base COWShed functionality with ERC-1271 signature validation that forwards to ComposableCoW. This enables the COWShed proxy to validate CoW Protocol orders through ComposableCoW's conditional order framework.
+
+<Note>
+  COWShedForComposableCoW inherits all functionality from COWShed and adds ERC-1271 signature forwarding through the ERC1271Forwarder.
+</Note>
+
+---
+
+## Constructor
+
+Creates a new COWShedForComposableCoW instance.
+
+```solidity
+constructor(IComposableCow _composableCoW)
+```
+
+<ParamField path="_composableCoW" type="IComposableCow" required>
+  The ComposableCoW contract address to forward ERC-1271 signature validations to
+</ParamField>
+
+---
+
+## Inherited Functionality
+
+### From COWShed
+
+All public and external functions from COWShed are available:
+
+- `initialize(address factory)`
+- `executeHooks(...)`
+- `trustedExecuteHooks(...)`
+- `preSignHooks(...)`
+- `executePreSignedHooks(...)`
+- `isPreSignedHooks(...)`
+- `resetPreSignStorage()`
+- `setPreSignStorage(...)`
+- `preSignStorage()`
+- `updateTrustedExecutor(...)`
+- `updateImplementation(...)`
+- `revokeNonce(...)`
+- `nonces(...)`
+- `domainSeparator()`
+- `trustedExecutor()`
+
+See the [COWShed Contract](/api/cowshed) documentation for details.
+
+---
+
+## ERC-1271 Signature Validation
+
+### isValidSignature
+
+Validates CoW Protocol order signatures by forwarding to ComposableCoW.
+
+```solidity
+function isValidSignature(bytes32 _hash, bytes memory signature) 
+    public view returns (bytes4)
+```
+
+<ParamField path="_hash" type="bytes32" required>
+  The GPv2Order.Data digest to validate
+</ParamField>
+
+<ParamField path="signature" type="bytes" required>
+  The ABI-encoded tuple of `(GPv2Order.Data, ComposableCoW.PayloadStruct)`
+</ParamField>
+
+<ResponseField name="return" type="bytes4">
+  Returns the ERC-1271 magic value `0x1626ba7e` if the signature is valid, or reverts if invalid
+</ResponseField>
+
+### How It Works
+
+1. **Decode**: The signature is decoded into a CoW Protocol order and ComposableCoW payload
+2. **Validate Hash**: Verifies that the order hash matches the provided `_hash` parameter
+3. **Forward**: Calls ComposableCoW's `isValidSafeSignature` to validate the conditional order
+4. **Return**: Returns the ERC-1271 magic value if valid
+
+<Note>
+  This enables COWShed proxies to create conditional orders through ComposableCoW's framework while maintaining all the hook execution and pre-signing capabilities of COWShed.
+</Note>
+
+**Errors:**
+- `InvalidHash()` - If the order hash doesn't match the provided hash parameter
+
+---
+
+## Use Cases
+
+COWShedForComposableCoW is designed for users who want to:
+
+1. **Create Conditional Orders**: Use ComposableCoW's conditional order framework
+2. **Execute Hooks**: Leverage COWShed's authenticated hook execution
+3. **Pre-Sign Orders**: Utilize COWShed's pre-signing functionality
+4. **Integrate Both**: Combine conditional orders with hook-based automation
+
+### Example Workflow
+
+```solidity
+// 1. Deploy COWShedForComposableCoW proxy via factory
+// 2. User can now:
+//    - Create conditional orders that validate through ComposableCoW
+//    - Execute authenticated hooks for DeFi operations
+//    - Pre-sign orders on-chain
+//    - Combine conditional trading with hook automation
+```
+
+---
+
+## Integration with ComposableCoW
+
+The contract forwards signature validation to ComposableCoW's `isValidSafeSignature` function with the following parameters:
+
+- `owner`: The COWShed proxy address (`address(this)`)
+- `sender`: The original `msg.sender` making the validation request
+- `_hash`: The CoW Protocol order digest
+- `domainSeparator`: ComposableCoW's domain separator
+- `typeHash`: Set to `bytes32(0)` (not used by ComposableCoW)
+- `encodeData`: ABI-encoded CoW Protocol order
+- `payload`: ABI-encoded ComposableCoW payload
+
+<Warning>
+  The signature format is specific to CoW Protocol and ComposableCoW integration. Make sure to properly encode the order and payload when calling `isValidSignature`.
+</Warning>
+
+---
+
+## State Variables
+
+### composableCoW
+
+```solidity
+IComposableCow public immutable composableCoW
+```
+
+The ComposableCoW contract address set during construction. This is where ERC-1271 signature validations are forwarded.
+
+---
+
+## Differences from Standard COWShed
+
+The key difference between COWShedForComposableCoW and the standard COWShed is:
+
+| Feature | COWShed | COWShedForComposableCoW |
+|---------|---------|-------------------------|
+| Hook Execution | ✅ Yes | ✅ Yes |
+| Pre-Signing | ✅ Yes | ✅ Yes |
+| ERC-1271 Validation | ❌ No | ✅ Yes (forwards to ComposableCoW) |
+| Conditional Orders | ❌ No | ✅ Yes (via ComposableCoW) |
+| Use Case | General hook execution | CoW Protocol trading with ComposableCoW |
+
+---
+
+## Events
+
+Inherits all events from COWShed. See [COWShed Events](/api/cowshed#events).
+
+---
+
+## Errors
+
+Inherits all errors from COWShed, plus:
+
+- `InvalidHash()` - Order hash doesn't match the provided hash parameter
+
+See [COWShed Errors](/api/cowshed#errors) for inherited errors.

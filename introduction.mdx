@@ -1,0 +1,142 @@
+---
+title: "Introduction"
+description: "Welcome to COW Shed - account abstraction for CoW Protocol"
+---
+
+# Introduction to COW Shed
+
+COW Shed is a smart contract system that enables users to execute authenticated pre and post-hooks with their CoW Protocol orders. It provides a secure, gas-efficient way to perform complex operations before and after swaps.
+
+## What is COW Shed?
+
+COW Shed is a user-owned **ERC1967 proxy** deployed at a **deterministic address** using `create2` with the user address as the salt. This deterministic deployment allows users to:
+
+- Set the proxy address as the `receiver` for CoW Swap orders
+- Execute authenticated pre/post hooks at the first execution
+- Perform permissioned actions securely with signature-based authentication
+
+<Info>
+The proxy gets deployed automatically for the user at the first execution of hooks, making it seamless to use without any upfront deployment costs.
+</Info>
+
+## Key Benefits
+
+<CardGroup cols={2}>
+  <Card title="Gas Efficient" icon="gas-pump">
+    Deterministic deployment means no upfront proxy deployment costs. The proxy is deployed just-in-time when first needed.
+  </Card>
+  
+  <Card title="Secure by Design" icon="shield-check">
+    EIP-712 signature verification ensures only user-signed hooks are executed. Nonce management prevents replay attacks.
+  </Card>
+  
+  <Card title="Flexible Execution" icon="arrows-split">
+    Execute multiple calls in a single transaction. Support for both regular calls and delegate calls.
+  </Card>
+  
+  <Card title="Smart Contract Support" icon="file-contract">
+    Works with both EOAs (using ECDSA signatures) and smart contracts (using EIP-1271 signatures).
+  </Card>
+</CardGroup>
+
+## How It Works
+
+<Steps>
+  <Step title="Calculate Your Proxy Address">
+    Before any deployment, you can calculate where your proxy will be deployed using the deterministic CREATE2 formula.
+    
+    ```typescript
+    const shedSdk = new CowShedSdk({
+      factoryAddress: factory,
+      implementationAddress: implementation,
+      proxyCreationCode: proxyInitCode,
+      chainId: 1,
+    });
+    
+    const proxyAddress = shedSdk.computeProxyAddress(user.address);
+    ```
+  </Step>
+  
+  <Step title="Sign Your Hooks">
+    Create an EIP-712 signature for the hooks you want to execute. The signature includes the calls, nonce, and deadline.
+    
+    ```typescript
+    const calls: ICall[] = [
+      {
+        target: tokenAddress,
+        callData: transferCalldata,
+        value: 0n,
+        isDelegateCall: false,
+        allowFailure: false,
+      },
+    ];
+    
+    const hashToSign = shedSdk.hashToSignWithUser(
+      calls,
+      nonce,
+      deadline,
+      user.address
+    );
+    
+    const signature = user.signingKey.sign(hashToSign);
+    ```
+  </Step>
+  
+  <Step title="Submit Your Order">
+    Create a CoW Protocol order with your signed hooks as pre or post-hooks.
+  </Step>
+  
+  <Step title="Automatic Deployment & Execution">
+    When the order settles, the factory automatically deploys your proxy (if needed) and executes your signed hooks.
+  </Step>
+</Steps>
+
+## Signature Format
+
+The signed message follows the EIP-712 standard with the following structure:
+
+```solidity
+ExecuteHooks(Call[] calls, bytes32 nonce, uint256 deadline)
+Call(address target, uint256 value, bytes callData, bool allowFailure, bool isDelegateCall)
+```
+
+<Note>
+EOA signatures must be 65 bytes long and encoded as `abi.encodePacked(r, s, v)`.
+</Note>
+
+## Nonce Management
+
+Nonces ensure that signed hooks are only executed once and allow users to revoke signatures if needed:
+
+- **Non-sequential nonces**: Multiple orders with hooks can be executed out of order
+- **Bitmap implementation**: Nonces are stored in a bitmap for gas efficiency
+- **Sequential savings**: Using sequential nonces saves additional gas
+- **Manual revocation**: Users can revoke nonces at any time
+
+<Warning>
+Once a nonce is used, it cannot be reused. Make sure to manage your nonces carefully to avoid conflicts.
+</Warning>
+
+## Use Cases
+
+With COW Shed, you can confidently perform permissioned actions such as:
+
+1. **Just-in-Time Borrowing**: Borrow assets right before a swap (e.g., mint DAI from a Maker CDP)
+2. **Automated Bridging**: Bridge swapped tokens to another chain immediately after the swap
+3. **Claim and Swap**: Claim vested tokens and swap them in a single transaction
+4. **Collateral Management**: Add collateral or repay debt on lending protocols like Maker or Aave
+5. **Asset Transfers**: Transfer assets from the proxy to other addresses
+
+## Deployments
+
+COW Shed uses deterministic deployment and has the **same deployment address across all EVM-compatible chains**. See the [networks.json](https://github.com/cowprotocol/cow-shed/blob/main/networks.json) file for all official deployments.
+
+<Tip>
+Since the addresses are deterministic, you can trust that your proxy address will be the same on any supported chain.
+</Tip>
+
+## Next Steps
+
+<Card title="Quick Start" icon="rocket" href="/quickstart">
+  Get started with COW Shed in minutes with our step-by-step guide and real examples.
+</Card>

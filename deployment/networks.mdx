@@ -1,0 +1,220 @@
+---
+title: "Network Deployments"
+description: "COW Shed contract addresses across all supported networks"
+---
+
+## Overview
+
+COW Shed contracts are deployed using deterministic deployment with `create2`, which means they have the **same addresses across most EVM-compatible chains**. This makes it easy to predict contract addresses and maintain consistent integrations across multiple networks.
+
+<Note>
+  All deployments use a salt of `bytes32(0)` to achieve deterministic addresses. The contracts can be deployed to any EVM-compatible chain at the same addresses.
+</Note>
+
+## Deployed Networks
+
+The following networks have official COW Shed deployments:
+
+<CardGroup cols={2}>
+  <Card title="Ethereum Mainnet" icon="ethereum">
+    Chain ID: **1**
+  </Card>
+  <Card title="Gnosis Chain" icon="link">
+    Chain ID: **100**
+  </Card>
+  <Card title="Sepolia Testnet" icon="flask">
+    Chain ID: **11155111**
+  </Card>
+  <Card title="Polygon" icon="triangle">
+    Chain ID: **137**
+  </Card>
+  <Card title="Plinga" icon="network-wired">
+    Chain ID: **232**
+  </Card>
+  <Card title="Arbitrum One" icon="circle-nodes">
+    Chain ID: **42161**
+  </Card>
+  <Card title="Avalanche" icon="mountain">
+    Chain ID: **43114**
+  </Card>
+  <Card title="BNB Chain" icon="coins">
+    Chain ID: **56**
+  </Card>
+  <Card title="Linea" icon="chart-line">
+    Chain ID: **59144**
+  </Card>
+  <Card title="Base" icon="b">
+    Chain ID: **8453**
+  </Card>
+  <Card title="MainnetZ" icon="z">
+    Chain ID: **9745**
+  </Card>
+</CardGroup>
+
+## Contract Addresses
+
+### COWShed
+
+The core COWShed proxy implementation contract:
+
+| Network | Chain ID | Address | Transaction Hash |
+|---------|----------|---------|------------------|
+| Ethereum | 1 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://etherscan.io/tx/0xd854bf4af2bfa429aefc47b567756c8bb9abc8155b3f1dddb56cacc787555f60) |
+| Gnosis Chain | 100 | `0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8` | [View](https://gnosisscan.io/tx/0x741527c60b0060bc64e72220ca345dab5d37bf69765a8b87d2ce11df11970cf4) |
+| Sepolia | 11155111 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://sepolia.etherscan.io/tx/0x8da7eae524ad41f088d3096049787556f4221e3c8f8f82589883d4e60576888f) |
+| Polygon | 137 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://polygonscan.com/tx/0x43ef8ed27cd52fb49cb1be9f976aebe4983a6982744c607d2305b2e4b392d20b) |
+| Plinga | 232 | `0xa2704cF562AD418Bf0453F4B662ebf6A2489eD88` | [View](https://explorer.plinga.technology/tx/0x74a283f97c35c844e36f0c3353ec40d0012032721f72ded5b783938aff8e98e8) |
+| Arbitrum One | 42161 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://arbiscan.io/tx/0xc23113cbfffb8c4125d4a31cf00616648b598dcb9754659e2eb0021af924a753) |
+| Avalanche | 43114 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://snowtrace.io/tx/0x0bdc2e1394c31929786eda6c6028de8bd16f15adc73a6187ed7f96026e5609e6) |
+| BNB Chain | 56 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://bscscan.com/tx/0x409827f798120c1e68837464d3ad4b5d31a25c6cd00cc66ba410416d81cdc385) |
+| Linea | 59144 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://lineascan.build/tx/0x72bf72a698a419297ac7df4b97d33efda3218a60b1ddf621eafbf8ef1111ac2f) |
+| Base | 8453 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://basescan.org/tx/0x986c0d60bb9488b95cfd547a9058e0c6a5714bce30911987f22899066e2a026f) |
+| MainnetZ | 9745 | `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88` | [View](https://explorer.mainnetz.io/tx/0x4bf69c359cafcd7d896314551ec04a35fb6ac4a5794753f0611fb7fdb86e0898) |
+
+<Info>
+  Notice that most chains use the same address: `0xa2704cf562ad418bf0453f4b662ebf6a2489ed88`. Gnosis Chain has a different address due to network-specific deployment conditions.
+</Info>
+
+### COWShedFactory
+
+The factory contract for creating user-specific COWShed proxy instances:
+
+| Network | Chain ID | Address | Transaction Hash |
+|---------|----------|---------|------------------|
+| Ethereum | 1 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://etherscan.io/tx/0x135fc22f7ee049ab18be96cf97015a858c714d49f607eb120a2f5af08e0a2dd4) |
+| Gnosis Chain | 100 | `0x4f4350bf2c74aacd508d598a1ba94ef84378793d` | [View](https://gnosisscan.io/tx/0xcac32df12864ffb4da7843e5bf1e302dca79c485ef30da437a2a3b338146f924) |
+| Sepolia | 11155111 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://sepolia.etherscan.io/tx/0x4d42972f24fa0846523513e7733b1d2238d0a709c3e4a2cd415cc64885bd1762) |
+| Polygon | 137 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://polygonscan.com/tx/0x9d877eaa06776c30a409fc31db365e8441f982598586345d53ffaee4f9d2da6d) |
+| Plinga | 232 | `0x312f92fe5f1710408B20D52A374fa29e099cFA86` | [View](https://explorer.plinga.technology/tx/0x53df62bc122ecb5bfa9770776bb54b3a81e5f7238e4b02c52ac7000eb36c86bd) |
+| Arbitrum One | 42161 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://arbiscan.io/tx/0x97b8fa7baf78bca1836e6a7cdce3bd0b983fa96352fc168ebf5f24ba63f23a91) |
+| Avalanche | 43114 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://snowtrace.io/tx/0xcf5f0c9a40d26d09e497a6ce871df31ca13d8e72b1724d8ba015368cf36068f1) |
+| BNB Chain | 56 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://bscscan.com/tx/0x76d25671fd1c31044a6cf481df15649fc3503cf5a492de92be8601fee02e259f) |
+| Linea | 59144 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://lineascan.build/tx/0xad527499a510773fed02f46787d8ed9190d52fe40997c661353805e2bc056a65) |
+| Base | 8453 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://basescan.org/tx/0x29c63a32edbf7b29ae73e6a8e5293b65c65906943ad41092205a473e4bbf56d0) |
+| MainnetZ | 9745 | `0x312f92fe5f1710408b20d52a374fa29e099cfa86` | [View](https://explorer.mainnetz.io/tx/0x33d7ed32d433467d75373baf0bcbc99fec65df8a8fd6f67673efa8378f67ebcc) |
+
+### COWShedForComposableCoW
+
+Special COWShed implementation with [Composable CoW](https://github.com/cowprotocol/composable-cow) support:
+
+| Network | Chain ID | Address | Transaction Hash |
+|---------|----------|---------|------------------|
+| Gnosis Chain | 100 | `0x6773d5aa31a1ead34127d564d6e258e66254ebdb` | [View](https://gnosisscan.io/tx/0xa2bd34442d22febfc46cb8651e7ab3dfb4057a3ed525d1a98539d1f88c94b331) |
+
+<Tip>
+  The Composable CoW variant is currently only deployed on Gnosis Chain, where the Composable CoW contract (`0xfdaFc9d1902f4e0b84f65F49f244b32b31013b74`) is available.
+</Tip>
+
+## Deterministic Deployment
+
+All COW Shed contracts use `create2` with a salt of `bytes32(0)` for deterministic deployment. This means:
+
+- **Predictable Addresses**: Contract addresses can be calculated before deployment
+- **Cross-Chain Consistency**: Same addresses across different networks (with some exceptions)
+- **Easy Integration**: Developers can hardcode addresses knowing they're consistent
+
+### Deployment Script
+
+The deployment process is automated using a Forge script:
+
+```solidity
+bytes32 constant SALT = bytes32(0);
+address constant DEFAULT_COMPOSABLE_COW = 0xfdaFc9d1902f4e0b84f65F49f244b32b31013b74;
+
+function deploy() public returns (Deployment memory) {
+    // Deploy COWShed with create2
+    vm.broadcast();
+    COWShed cowShed = new COWShed{salt: SALT}();
+
+    // Deploy COWShed with Composable CoW support
+    IComposableCow composableCoW = 
+        IComposableCow(address(vm.envOr("COMPOSABLE_COW", address(DEFAULT_COMPOSABLE_COW))));
+    
+    vm.broadcast();
+    COWShed cowShedForComposableCoW = new COWShedForComposableCoW{salt: SALT}(composableCoW);
+
+    // Deploy factory
+    vm.broadcast();
+    COWShedFactory factory = new COWShedFactory{salt: SALT}(address(cowShed));
+
+    // Deploy factory for Composable CoW
+    vm.broadcast();
+    COWShedFactory factoryForComposableCoW = 
+        new COWShedFactory{salt: SALT}(address(cowShedForComposableCoW));
+
+    return Deployment({
+        cowShed: cowShed,
+        cowShedForComposableCoW: cowShedForComposableCoW,
+        factory: factory,
+        factoryForComposableCoW: factoryForComposableCoW
+    });
+}
+```
+
+## Verifying Deployment Addresses
+
+Before deploying to a new network, you can validate the expected deterministic addresses:
+
+```bash
+forge script 'script/Deploy.s.sol:DeployScript' --sig "run()" --rpc-url "$RPC_URL" -vvvv
+```
+
+If contracts are already deployed on that network, the script will revert. You can also run without `--rpc-url` to see expected addresses.
+
+## Network Configuration
+
+All deployment addresses are tracked in the [`networks.json`](https://github.com/rndlabs/cow-shed/blob/main/networks.json) file in the repository. This file is automatically generated from deployment broadcast files.
+
+<Warning>
+  Always verify contract addresses through official sources before interacting with them. Use block explorers to confirm deployment transactions.
+</Warning>
+
+## Adding New Networks
+
+To deploy COW Shed to a new EVM-compatible network:
+
+<Steps>
+  <Step title="Build the contracts">
+    ```bash
+    forge build
+    ```
+  </Step>
+  
+  <Step title="Validate deployment addresses">
+    ```bash
+    forge script 'script/Deploy.s.sol:DeployScript' --sig "run()" --rpc-url "$RPC_URL" -vvvv
+    ```
+  </Step>
+  
+  <Step title="Deploy with broadcast">
+    ```bash
+    forge script 'script/Deploy.s.sol:DeployScript' --sig "run()" \
+      --rpc-url "$RPC_URL" -vvvv --private-key "$PK" --broadcast
+    ```
+  </Step>
+  
+  <Step title="Verify contracts">
+    See the [Contract Verification](/deployment/verification) guide for detailed instructions.
+  </Step>
+  
+  <Step title="Update networks.json">
+    ```bash
+    bash dev/generate-networks-file.sh > networks.json
+    ```
+  </Step>
+  
+  <Step title="Commit deployment files">
+    Commit the generated broadcast files and updated `networks.json` to the repository.
+  </Step>
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Contract Verification" icon="check" href="/deployment/verification">
+    Learn how to verify deployed contracts on block explorers
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Start using COW Shed in your application
+  </Card>
+</CardGroup>

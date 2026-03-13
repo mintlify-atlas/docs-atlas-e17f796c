@@ -1,97 +1,111 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "COW Shed Documentation"
+description: "Gas-efficient, address-bound account abstraction for permissioned hooks on CoW Protocol"
 ---
 
-## Setting up
+<div className="bg-gradient-to-r from-[#22bd7a] to-[#0f0d51] text-white py-16 px-8 rounded-lg mb-8">
+  <h1 className="text-4xl font-bold mb-4">COW Shed</h1>
+  <p className="text-xl mb-6">
+    A gas-efficient, address-bound account abstraction for permissioned hooks on CoW Protocol
+  </p>
+</div>
 
-Get your documentation site up and running in minutes.
+## What is COW Shed?
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
+COW Shed is a user-owned ERC1967 proxy deployed at a deterministic address using CREATE2 with the user address as the salt. This enables users to set the proxy address as the receiver for CoW Protocol orders with pre/post hooks that execute trusted operations on their behalf.
+
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get started with COW Shed in minutes
+  </Card>
+  <Card title="Architecture" icon="diagram-project" href="/concepts/architecture">
+    Understand how COW Shed works
+  </Card>
+  <Card title="Integration Guide" icon="code" href="/guides/integration">
+    Integrate COW Shed into your application
+  </Card>
+  <Card title="API Reference" icon="book" href="/api/cowshed">
+    Explore the complete API documentation
+  </Card>
+</CardGroup>
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="Deterministic Deployment" icon="location-dot">
+    Proxies deploy to predictable addresses using CREATE2, enabling pre-order setup
+  </Card>
+  <Card title="EIP-712 Signatures" icon="signature">
+    Secure hook authentication using typed structured data signatures
+  </Card>
+  <Card title="Flexible Hooks" icon="webhook">
+    Execute arbitrary calls before and after CoW Protocol order execution
+  </Card>
+  <Card title="Multi-chain Support" icon="globe">
+    Deployed across multiple EVM-compatible chains with consistent addresses
+  </Card>
+  <Card title="Gas Efficient" icon="bolt">
+    Optimized with bitmap nonces and minimal storage operations
+  </Card>
+  <Card title="Smart Contract Compatible" icon="file-contract">
+    Supports both EOA signatures and EIP-1271 contract signatures
+  </Card>
+</CardGroup>
+
+## Use Cases
+
+COW Shed enables powerful just-in-time operations for CoW Protocol orders:
+
+<AccordionGroup>
+  <Accordion title="Just-in-Time Borrowing">
+    Borrow assets right before a swap executes, enabling leveraged trading without maintaining collateral
+  </Accordion>
+  <Accordion title="Swap and Bridge">
+    Automatically bridge swapped tokens to another chain in a single atomic operation
+  </Accordion>
+  <Accordion title="Claim and Swap">
+    Claim vested tokens or rewards immediately before swapping them
+  </Accordion>
+  <Accordion title="Collateral Management">
+    Add collateral or repay debt on Maker, Aave, or other lending protocols as part of a swap
+  </Accordion>
+</AccordionGroup>
+
+## Multi-Chain Deployments
+
+COW Shed is deployed to the same deterministic addresses across all supported chains:
+
+- **Ethereum Mainnet** (Chain ID: 1)
+- **Gnosis Chain** (Chain ID: 100)
+- **Polygon** (Chain ID: 137)
+- **Arbitrum** (Chain ID: 42161)
+- **Avalanche** (Chain ID: 43114)
+- **Base** (Chain ID: 8453)
+- **BSC** (Chain ID: 56)
+- **Linea** (Chain ID: 59144)
+- And more...
+
+<Card title="View All Networks" icon="list" href="/deployment/networks">
+  See complete deployment addresses for all supported networks
 </Card>
 
-## Make it yours
+## Getting Started
 
-Design a docs site that looks great and empowers your users.
+<Steps>
+  <Step title="Install Dependencies">
+    Add the required packages to your project
+  </Step>
+  <Step title="Deploy Your Proxy">
+    Calculate your deterministic proxy address or deploy it on-demand
+  </Step>
+  <Step title="Sign Hooks">
+    Create EIP-712 signatures for your pre/post hook operations
+  </Step>
+  <Step title="Execute Orders">
+    Submit CoW Protocol orders with your signed hooks
+  </Step>
+</Steps>
 
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
-  </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
-  </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
-  </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
-  </Card>
-</Columns>
-
-## Create beautiful pages
-
-Everything you need to create world-class documentation.
-
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
-
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
+<Card title="Start Building" icon="code" href="/quickstart" horizontal>
+  Follow the quickstart guide to create your first COW Shed integration
 </Card>

@@ -1,0 +1,228 @@
+---
+title: "ICOWAuthHook Interface"
+description: "Core interface for authenticated hook execution"
+---
+
+The `ICOWAuthHook` interface defines the core functionality for executing authenticated hooks in COW Shed. It provides mechanisms for signature-based authentication, pre-signing, and trusted execution of arbitrary calls.
+
+## Implementing Contracts
+
+This interface is implemented by:
+- `COWShed` - The main implementation contract
+
+## Call Struct
+
+The `Call` struct represents a single executable action:
+
+```solidity
+struct Call {
+    address target;      // The contract address to call
+    uint256 value;       // Amount of ETH to send with the call
+    bytes callData;      // The encoded function call data
+    bool allowFailure;   // Whether to continue execution if this call fails
+    bool isDelegateCall; // Whether to use delegatecall instead of call
+}
+```
+
+## Functions
+
+### executeHooks
+
+Execute given calls after authenticating the signature, verifying the nonce isn't reused, and that the deadline hasn't passed.
+
+```solidity
+function executeHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    bytes calldata signature
+) external;
+```
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to execute
+</ParamField>
+
+<ParamField path="nonce" type="bytes32">
+  Unique nonce to prevent replay attacks
+</ParamField>
+
+<ParamField path="deadline" type="uint256">
+  Timestamp after which the signature expires
+</ParamField>
+
+<ParamField path="signature" type="bytes">
+  EIP-712 signature authorizing the calls
+</ParamField>
+
+<Note>
+The signature must be from the COW Shed admin and follow the EIP-712 standard with the COW Shed domain separator.
+</Note>
+
+### trustedExecuteHooks
+
+Execute arbitrary calls without signature verification. Only callable by the trusted executor.
+
+```solidity
+function trustedExecuteHooks(Call[] calldata calls) external;
+```
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to execute
+</ParamField>
+
+<Warning>
+This function bypasses signature verification and nonce checks. Only the trusted executor (typically set to the factory on initialization) can call this function.
+</Warning>
+
+### updateTrustedExecutor
+
+Update the trusted executor address.
+
+```solidity
+function updateTrustedExecutor(address who) external;
+```
+
+<ParamField path="who" type="address">
+  New trusted executor address
+</ParamField>
+
+<Note>
+This function can only be called by the COW Shed contract itself (via `executeHooks` or similar), preventing unauthorized changes to the trusted executor.
+</Note>
+
+### preSignStorage
+
+Get the address of the pre-sign storage contract.
+
+```solidity
+function preSignStorage() external view returns (IPreSignStorage);
+```
+
+<ResponseField name="IPreSignStorage" type="IPreSignStorage">
+  The current pre-sign storage contract, or `address(0)` if pre-signing is disabled
+</ResponseField>
+
+### resetPreSignStorage
+
+Initialize the pre-sign storage to a newly deployed storage contract. The first time this is called, it enables pre-signatures. Any call after that invalidates any pending pre-signature but keeps pre-signing enabled.
+
+```solidity
+function resetPreSignStorage() external returns (IPreSignStorage);
+```
+
+<ResponseField name="IPreSignStorage" type="IPreSignStorage">
+  The newly deployed pre-sign storage contract
+</ResponseField>
+
+<Note>
+Only the admin can call this function. Resetting the storage effectively revokes all existing pre-signatures.
+</Note>
+
+### setPreSignStorage
+
+Set the pre-sign storage contract. This either enables or disables the pre-sign functionality. Only the admin can call this function.
+
+```solidity
+function setPreSignStorage(IPreSignStorage storageContract) external returns (IPreSignStorage);
+```
+
+<ParamField path="storageContract" type="IPreSignStorage">
+  Address of the IPreSignStorage contract, or `address(0)` to disable pre-signing
+</ParamField>
+
+<ResponseField name="IPreSignStorage" type="IPreSignStorage">
+  The storage contract that was set
+</ResponseField>
+
+### preSignHooks
+
+On-chain sign a set of hooks. Once signed, the calls can be executed at any time until the deadline is passed.
+
+```solidity
+function preSignHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    bool signed
+) external;
+```
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to pre-sign
+</ParamField>
+
+<ParamField path="nonce" type="bytes32">
+  Unique nonce for this pre-signature
+</ParamField>
+
+<ParamField path="deadline" type="uint256">
+  Timestamp after which the pre-signature expires
+</ParamField>
+
+<ParamField path="signed" type="bool">
+  Set to `true` to sign, `false` to revoke the signature
+</ParamField>
+
+<Note>
+Only the admin can call this function. Pre-signing allows on-chain authorization without requiring an off-chain signature for execution.
+</Note>
+
+### isPreSignedHooks
+
+Check if a hook is pre-signed.
+
+```solidity
+function isPreSignedHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline
+) external view returns (bool);
+```
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to check
+</ParamField>
+
+<ParamField path="nonce" type="bytes32">
+  The nonce used in the pre-signature
+</ParamField>
+
+<ParamField path="deadline" type="uint256">
+  The deadline used in the pre-signature
+</ParamField>
+
+<ResponseField name="bool" type="bool">
+  Returns `true` if the hooks are pre-signed, `false` otherwise
+</ResponseField>
+
+### executePreSignedHooks
+
+Execute a set of pre-signed hooks.
+
+```solidity
+function executePreSignedHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline
+) external;
+```
+
+<ParamField path="calls" type="Call[]">
+  Array of calls to execute
+</ParamField>
+
+<ParamField path="nonce" type="bytes32">
+  The nonce used in the pre-signature
+</ParamField>
+
+<ParamField path="deadline" type="uint256">
+  The deadline for execution
+</ParamField>
+
+<Warning>
+This function will revert if:
+- The hooks are not pre-signed
+- The deadline has passed
+- The nonce has already been used
+</Warning>

@@ -1,0 +1,356 @@
+---
+title: "Integration Guide"
+description: "Integrate COW Shed into your application"
+---
+
+## Overview
+
+COW Shed allows you to execute pre- and post-hooks with CoW Protocol orders using a deterministically deployed ERC1967 proxy contract. This guide covers how to integrate COW Shed into your TypeScript/JavaScript application.
+
+## Installation
+
+Install the required dependencies:
+
+```bash
+npm install ethers@6
+```
+
+You'll need to include the COW Shed SDK in your project. The SDK provides utilities for:
+- Computing proxy addresses
+- Signing hook executions
+- Encoding calldata for the factory contract
+
+## Setting Up the SDK
+
+Initialize the CowShedSdk with your network configuration:
+
+```typescript
+import { CowShedSdk } from './ts';
+
+const shedSdk = new CowShedSdk({
+  factoryAddress: '0x4f4350bf2c74aacd508d598a1ba94ef84378793d',
+  implementationAddress: '0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8',
+  proxyCreationCode: PROXY_CREATION_CODE, // Optional
+  chainId: 1, // Ethereum mainnet
+});
+```
+
+<Note>
+The COW Shed contracts are deployed at deterministic addresses across all EVM-compatible chains. Check the [networks.json](https://github.com/cowprotocol/cow-shed/blob/main/networks.json) file for deployment addresses.
+</Note>
+
+## Computing Proxy Addresses
+
+The proxy address is computed deterministically using CREATE2, based on the user's address:
+
+```typescript
+const user = await signer.getAddress();
+const proxyAddress = shedSdk.computeProxyAddress(user);
+console.log('Proxy address:', proxyAddress);
+```
+
+<Info>
+The proxy is deployed lazily on the first hook execution. You can use the computed address before deployment to set it as the `receiver` in CoW Protocol orders.
+</Info>
+
+## Defining Hook Calls
+
+Hooks are defined as an array of `Call` objects. Each call specifies:
+
+- `target`: The contract address to call
+- `value`: ETH value to send (in wei)
+- `callData`: Encoded function call data
+- `allowFailure`: Whether the call can fail without reverting the transaction
+- `isDelegateCall`: Whether to use `delegatecall` instead of `call`
+
+```typescript
+import { ICall } from './ts';
+import { ethers } from 'ethers';
+
+const calls: ICall[] = [
+  {
+    target: '0xTokenAddress',
+    value: 0n,
+    callData: ethers.Interface.encodeFunctionData(
+      'approve(address,uint256)',
+      ['0xSpenderAddress', ethers.MaxUint256]
+    ),
+    allowFailure: false,
+    isDelegateCall: false,
+  },
+  // Add more calls as needed
+];
+```
+
+## Signing Hooks
+
+<Steps>
+
+<Step title="Create a nonce">
+Generate a unique nonce for the hook execution. Nonces ensure hooks are only executed once and allow users to revoke signed hooks.
+
+```typescript
+const nonce = ethers.encodeBytes32String('unique-identifier');
+```
+
+<Tip>
+While nonces don't need to be sequential, using sequential nonces saves gas due to bitmap implementation.
+</Tip>
+</Step>
+
+<Step title="Generate the hash to sign">
+Compute the EIP-712 hash for the hook execution:
+
+```typescript
+const validTo = Math.floor(Date.now() / 1000) + 3600; // 1 hour from now
+
+const hashToSign = shedSdk.hashToSignWithUser(
+  calls,
+  nonce,
+  BigInt(validTo),
+  user
+);
+```
+</Step>
+
+<Step title="Sign with ethers.js">
+Sign the hash using the user's wallet:
+
+```typescript
+// For EOA wallets
+const signature = await signer.signMessage(
+  ethers.getBytes(hashToSign)
+);
+
+// Encode the signature
+const encodedSignature = CowShedSdk.encodeEOASignature(
+  BigInt(signature.r),
+  BigInt(signature.s),
+  signature.v
+);
+```
+
+<Note>
+For smart contract wallets, use EIP-1271 signatures. The COW Shed contracts support both EOA and smart contract signatures.
+</Note>
+</Step>
+
+</Steps>
+
+## Encoding Hook Calldata
+
+Encode the hook execution for submission to the factory contract:
+
+```typescript
+const hooksCalldata = CowShedSdk.encodeExecuteHooksForFactory(
+  calls,
+  nonce,
+  BigInt(validTo),
+  user,
+  encodedSignature
+);
+```
+
+## Submitting Orders with Hooks
+
+Integrate hooks into your CoW Protocol order:
+
+```typescript
+import { Order, OrderKind, OrderBalance } from '@cowprotocol/contracts';
+
+const order: Order = {
+  sellToken: '0xWETH',
+  buyToken: '0xDAI',
+  receiver: user, // Or proxyAddress for post-hooks
+  sellAmount: ethers.parseEther('1'),
+  buyAmount: ethers.parseEther('2000'),
+  validTo,
+  appData: '',
+  feeAmount: 0n,
+  kind: OrderKind.SELL,
+  partiallyFillable: false,
+  sellTokenBalance: OrderBalance.ERC20,
+  buyTokenBalance: OrderBalance.ERC20,
+};
+
+// Define hooks
+const hooks = {
+  pre: [
+    {
+      target: factoryAddress,
+      callData: hooksCalldata,
+      gasLimit: '2000000',
+    },
+  ],
+  post: [], // Add post-hooks if needed
+};
+```
+
+<Warning>
+Ensure you approve the CoW Protocol vault relayer to spend your sell tokens before submitting the order.
+</Warning>
+
+## Pre-hooks vs Post-hooks
+
+<CardGroup cols={2}>
+
+<Card title="Pre-hooks" icon="arrow-right-to-bracket">
+Execute **before** the swap. Useful for:
+- JIT borrowing liquidity
+- Claiming tokens from vesting contracts
+- Approving tokens for the swap
+</Card>
+
+<Card title="Post-hooks" icon="arrow-right-from-bracket">
+Execute **after** the swap. Useful for:
+- Bridging swap output to another chain
+- Staking tokens
+- Repaying debt
+
+Set `receiver` to your proxy address to capture swap output.
+</Card>
+
+</CardGroup>
+
+## Complete Integration Example
+
+Here's a complete example showing how to integrate COW Shed:
+
+```typescript
+import { CowShedSdk, ICall } from './ts';
+import { ethers } from 'ethers';
+import { Order, OrderKind, OrderBalance } from '@cowprotocol/contracts';
+
+async function createOrderWithHooks(
+  signer: ethers.Wallet,
+  factoryAddress: string,
+  implementationAddress: string
+) {
+  // Initialize SDK
+  const shedSdk = new CowShedSdk({
+    factoryAddress,
+    implementationAddress,
+    chainId: 1,
+  });
+
+  const user = await signer.getAddress();
+  const proxyAddress = shedSdk.computeProxyAddress(user);
+
+  // Define pre-hooks
+  const calls: ICall[] = [
+    {
+      target: '0xTokenAddress',
+      value: 0n,
+      callData: '0x...',
+      allowFailure: false,
+      isDelegateCall: false,
+    },
+  ];
+
+  // Sign hooks
+  const nonce = ethers.encodeBytes32String('my-nonce');
+  const validTo = Math.floor(Date.now() / 1000) + 3600;
+
+  const hashToSign = shedSdk.hashToSignWithUser(
+    calls,
+    nonce,
+    BigInt(validTo),
+    user
+  );
+
+  const signature = signer.signingKey.sign(hashToSign);
+  const encodedSignature = CowShedSdk.encodeEOASignature(
+    BigInt(signature.r),
+    BigInt(signature.s),
+    signature.v
+  );
+
+  // Encode calldata
+  const hooksCalldata = CowShedSdk.encodeExecuteHooksForFactory(
+    calls,
+    nonce,
+    BigInt(validTo),
+    user,
+    encodedSignature
+  );
+
+  // Create order with hooks
+  const order: Order = {
+    sellToken: '0xWETH',
+    buyToken: '0xDAI',
+    receiver: user,
+    sellAmount: ethers.parseEther('1'),
+    buyAmount: ethers.parseEther('2000'),
+    validTo,
+    appData: '',
+    feeAmount: 0n,
+    kind: OrderKind.SELL,
+    partiallyFillable: false,
+    sellTokenBalance: OrderBalance.ERC20,
+    buyTokenBalance: OrderBalance.ERC20,
+  };
+
+  const hooks = {
+    pre: [
+      {
+        target: factoryAddress,
+        callData: hooksCalldata,
+        gasLimit: '2000000',
+      },
+    ],
+  };
+
+  // Submit order to CoW Protocol API
+  // ... submit order with hooks
+}
+```
+
+## EIP-712 Signature Structure
+
+The COW Shed uses EIP-712 typed signatures with the following structure:
+
+```solidity
+ExecuteHooks(Call[] calls, bytes32 nonce, uint256 deadline)
+Call(address target, uint256 value, bytes callData, bool allowFailure, bool isDelegateCall)
+```
+
+The domain separator is computed per proxy instance:
+
+```typescript
+const domain = {
+  name: 'COWShed',
+  version: '2.1.0',
+  chainId: 1,
+  verifyingContract: proxyAddress,
+};
+```
+
+## ENS Support
+
+Each COW Shed proxy automatically gets an ENS name in the format:
+
+```
+<user-address>.cowhooks.eth
+```
+
+You can resolve the proxy address using standard ENS lookup:
+
+```typescript
+const proxyAddress = await provider.resolveName(
+  `${user.toLowerCase()}.cowhooks.eth`
+);
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+
+<Card title="Example Use Cases" icon="code" href="/guides/examples">
+Explore real-world examples of COW Shed integration
+</Card>
+
+<Card title="Deployment Guide" icon="server" href="/guides/deployment">
+Learn how to deploy COW Shed to new networks
+</Card>
+
+</CardGroup>

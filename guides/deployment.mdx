@@ -1,0 +1,397 @@
+---
+title: "Deployment Guide"
+description: "Deploy COW Shed contracts to new networks"
+---
+
+## Overview
+
+COW Shed uses deterministic deployment with CREATE2, ensuring the same contract addresses across all EVM-compatible chains. This guide walks through deploying COW Shed contracts to a new network.
+
+## Prerequisites
+
+Before deploying, ensure you have:
+
+- [Foundry](https://book.getfoundry.sh/getting-started/installation) installed
+- An RPC URL for the target network
+- A private key with sufficient native tokens for deployment gas
+- An Etherscan API key (for contract verification)
+
+## Deployment Addresses
+
+COW Shed contracts are deployed at these deterministic addresses across all chains:
+
+<CardGroup cols={3}>
+
+<Card title="COWShed Implementation" icon="cube">
+`0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8`
+</Card>
+
+<Card title="COWShedFactory" icon="industry">
+`0x4f4350bf2c74aacd508d598a1ba94ef84378793d`
+</Card>
+
+<Card title="COWShedForComposableCoW" icon="layer-group">
+`0x6773d5aa31a1ead34127d564d6e258e66254ebdb`
+</Card>
+
+</CardGroup>
+
+<Note>
+These addresses are consistent across all deployments thanks to CREATE2. Check [networks.json](https://github.com/cowprotocol/cow-shed/blob/main/networks.json) for a complete list of supported networks.
+</Note>
+
+## Deployment Steps
+
+<Steps>
+
+<Step title="Build the contracts">
+Compile the Solidity contracts using Forge:
+
+```bash
+forge build
+```
+
+This generates the contract artifacts needed for deployment.
+</Step>
+
+<Step title="Validate deterministic addresses">
+Before deploying, simulate the deployment to verify the expected addresses:
+
+```bash
+forge script 'script/Deploy.s.sol:DeployScript' \
+  --sig "run()" \
+  --rpc-url "$RPC_URL" \
+  -vvvv
+```
+
+<Info>
+If contracts are already deployed on the network, the script will revert. You can run without `--rpc-url` to see expected addresses without connecting to a network.
+</Info>
+
+Example output:
+
+```
+COWShed Implementation: 0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8
+COWShedFactory: 0x4f4350bf2c74aacd508d598a1ba94ef84378793d
+COWShedForComposableCoW: 0x6773d5aa31a1ead34127d564d6e258e66254ebdb
+```
+</Step>
+
+<Step title="Deploy the contracts">
+Execute the deployment script with your private key:
+
+```bash
+forge script 'script/Deploy.s.sol:DeployScript' \
+  --sig "run()" \
+  --rpc-url "$RPC_URL" \
+  --private-key "$PK" \
+  --broadcast \
+  -vvvv
+```
+
+<Warning>
+Never commit or share your private key. Use environment variables or hardware wallets for production deployments.
+</Warning>
+
+The deployment consists of:
+1. Deploying the `COWShed` implementation contract
+2. Deploying the `COWShedFactory` with the implementation address
+3. Deploying the `COWShedForComposableCoW` contract for advanced composability
+</Step>
+
+<Step title="Verify the contracts">
+Verify the deployed contracts on the block explorer:
+
+```bash
+export ETHERSCAN_API_KEY='your-api-key-here'
+
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8 \
+  COWShed \
+  --guess-constructor-args
+
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  0x4f4350bf2c74aacd508d598a1ba94ef84378793d \
+  COWShedFactory \
+  --guess-constructor-args
+
+forge verify-contract \
+  --verifier etherscan \
+  --watch \
+  --rpc-url "$RPC_URL" \
+  0x6773d5aa31a1ead34127d564d6e258e66254ebdb \
+  COWShedForComposableCoW \
+  --guess-constructor-args
+```
+
+<Tip>
+The `--guess-constructor-args` flag automatically determines constructor arguments. Use `--watch` to monitor verification status.
+</Tip>
+</Step>
+
+<Step title="Manual verification (if needed)">
+If automated verification fails, verify manually through the block explorer:
+
+1. Navigate to each contract address on the block explorer
+2. Select "Verify & Publish" from the contract tab
+3. Choose **"Standard JSON Input"** as the verification method
+4. Upload the files from `dev/standard-json-input/`
+5. Submit for verification
+
+The standard JSON input files contain all compiler settings and source code.
+</Step>
+
+<Step title="Commit deployment records">
+After successful deployment, commit the generated deployment file:
+
+```bash
+git add broadcast/Deploy.s.sol/<chainId>/
+git commit -m "Deploy COW Shed to <network-name> (chain ID: <chainId>)"
+```
+
+Deployment records are automatically saved in `broadcast/Deploy.s.sol/<chainId>/run-latest.json`.
+</Step>
+
+<Step title="Update networks.json">
+Regenerate the networks.json file to include the new deployment:
+
+```bash
+bash dev/generate-networks-file.sh > networks.json
+```
+
+This script aggregates all deployment records from the `broadcast/` directory into a single networks.json file.
+
+Review and commit the changes:
+
+```bash
+git add networks.json
+git commit -m "Update networks.json with <network-name> deployment"
+```
+</Step>
+
+</Steps>
+
+## Alternative Deployment Methods
+
+### Manual Deployment Entry
+
+For networks deployed through non-standard methods (e.g., replaying creation bytecode), manually update:
+
+```bash
+vi broadcast/networks-manual.json
+```
+
+Add your deployment entry:
+
+```json
+{
+  "chainId": 42161,
+  "networkName": "Arbitrum One",
+  "contracts": {
+    "COWShed": "0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8",
+    "COWShedFactory": "0x4f4350bf2c74aacd508d598a1ba94ef84378793d",
+    "COWShedForComposableCoW": "0x6773d5aa31a1ead34127d564d6e258e66254ebdb"
+  }
+}
+```
+
+Then regenerate networks.json:
+
+```bash
+bash dev/generate-networks-file.sh > networks.json
+```
+
+## Updating Standard JSON Input
+
+If contract code changes, update the standard JSON input files:
+
+```bash
+bash dev/generate-solc-standard-input.sh
+```
+
+<Note>
+This is typically not necessary when deploying to the same deterministic addresses, but required if contract code has been modified.
+</Note>
+
+## Environment Variables
+
+Set these environment variables for deployment:
+
+| Variable | Description | Required |
+|----------|-------------|----------|
+| `RPC_URL` | RPC endpoint for the target network | Yes |
+| `PK` | Private key for deployment (with 0x prefix) | Yes |
+| `ETHERSCAN_API_KEY` | API key for contract verification | For verification |
+
+Example `.env` file:
+
+```bash
+RPC_URL=https://eth-mainnet.g.alchemy.com/v2/your-api-key
+PK=0x1234567890abcdef...
+ETHERSCAN_API_KEY=ABC123XYZ
+```
+
+<Warning>
+Never commit `.env` files to version control. Add `.env` to your `.gitignore`.
+</Warning>
+
+## Verifying Deployment
+
+After deployment, verify the contracts are working correctly:
+
+<Tabs>
+
+<Tab title="Check Factory">
+Query the factory's implementation address:
+
+```bash
+cast call 0x4f4350bf2c74aacd508d598a1ba94ef84378793d \
+  "implementation()" \
+  --rpc-url "$RPC_URL"
+```
+
+Expected output: `0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8`
+</Tab>
+
+<Tab title="Compute Proxy">
+Verify proxy address computation:
+
+```bash
+cast call 0x4f4350bf2c74aacd508d598a1ba94ef84378793d \
+  "proxyOf(address)" \
+  0xYourUserAddress \
+  --rpc-url "$RPC_URL"
+```
+
+This should return a deterministic proxy address.
+</Tab>
+
+<Tab title="Check Version">
+Verify the COWShed version:
+
+```bash
+cast call 0x62d3a7ff48f9ae1c28a9552a055482f8c63787f8 \
+  "VERSION()" \
+  --rpc-url "$RPC_URL"
+```
+
+Expected output: `2.1.0`
+</Tab>
+
+</Tabs>
+
+## Deployment Scripts
+
+The deployment logic is contained in `script/Deploy.s.sol`. Key components:
+
+```solidity
+contract DeployScript is Script {
+    function run() external {
+        vm.startBroadcast();
+        
+        // Deploy implementation
+        COWShed implementation = new COWShed();
+        
+        // Deploy factory with implementation
+        COWShedFactory factory = new COWShedFactory(
+            address(implementation)
+        );
+        
+        // Deploy composable CoW integration
+        COWShedForComposableCoW composable = 
+            new COWShedForComposableCoW();
+        
+        vm.stopBroadcast();
+    }
+}
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+
+<Accordion title="Deployment reverts with 'contract already deployed'">
+The contracts already exist at the deterministic addresses on this network. Verify the existing deployment or use a different deployer configuration.
+</Accordion>
+
+<Accordion title="Verification fails with 'already verified'">
+The contract is already verified. You can skip this step or verify through the block explorer UI.
+</Accordion>
+
+<Accordion title="Gas estimation fails">
+Ensure your deployer account has sufficient native tokens for gas. You can estimate required gas with:
+
+```bash
+forge script script/Deploy.s.sol:DeployScript \
+  --rpc-url "$RPC_URL" \
+  --gas-estimate-multiplier 150
+```
+</Accordion>
+
+<Accordion title="Wrong chain ID in deployment record">
+Ensure your RPC URL points to the correct network. Check with:
+
+```bash
+cast chain-id --rpc-url "$RPC_URL"
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Testing Deployment
+
+Run the test suite against your deployment:
+
+```bash
+forge test --fork-url "$RPC_URL" -vvv
+```
+
+This executes all unit tests against the deployed contracts.
+
+## Production Deployment Checklist
+
+<Steps>
+
+<Step title="Pre-deployment">
+- [ ] Contracts compiled successfully (`forge build`)
+- [ ] Tests passing (`forge test`)
+- [ ] RPC URL verified for correct network
+- [ ] Deployer account funded with gas
+- [ ] Private key secured (hardware wallet recommended)
+</Step>
+
+<Step title="Deployment">
+- [ ] Simulated deployment successful
+- [ ] Addresses match expected deterministic values
+- [ ] Deployment transaction confirmed
+- [ ] Contracts verified on block explorer
+</Step>
+
+<Step title="Post-deployment">
+- [ ] Deployment records committed to repository
+- [ ] networks.json updated
+- [ ] Deployment announced (if public)
+- [ ] Integration tests run against deployment
+</Step>
+
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+
+<Card title="Integration Guide" icon="puzzle-piece" href="/guides/integration">
+Learn how to integrate COW Shed into your application
+</Card>
+
+<Card title="Example Use Cases" icon="flask" href="/guides/examples">
+Explore real-world examples using deployed contracts
+</Card>
+
+</CardGroup>

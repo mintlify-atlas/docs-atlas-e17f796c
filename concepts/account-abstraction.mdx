@@ -1,0 +1,367 @@
+---
+title: "Account Abstraction"
+description: "How COW Shed implements account abstraction for CoW Protocol"
+---
+
+## Account Abstraction in COW Shed
+
+COW Shed implements a form of **account abstraction** specifically designed for CoW Protocol, enabling users to execute complex, authenticated operations through a proxy contract without requiring direct smart contract wallet capabilities.
+
+## The User-Owned Proxy Concept
+
+### What is a User Proxy?
+
+Each user has their own **dedicated proxy contract** deployed at a deterministic address. This proxy acts as an extension of the user's account, providing smart contract capabilities while maintaining the user's EOA or smart contract as the ultimate authority.
+
+```solidity
+contract COWShedProxy is COWShedStorage, Proxy {
+    address internal immutable ADMIN;
+
+    constructor(address implementation, address admin_) {
+        ADMIN = admin_;
+        assembly {
+            sstore(IMPLEMENTATION_STORAGE_SLOT, implementation)
+        }
+    }
+}
+```
+
+<Info>
+The **ADMIN** is the user's address (EOA or smart contract). Only the admin can authorize hook executions and upgrade the proxy implementation.
+</Info>
+
+### Deterministic Address Generation
+
+The proxy address is computed deterministically using CREATE2:
+
+```typescript
+const shedSdk = new CowShedSdk({
+  factoryAddress: factory,
+  implementationAddress: implementation,
+  chainId: 1,
+  proxyCreationCode: proxyInitCode,
+});
+
+const proxyAddress = shedSdk.computeProxyAddress(userAddr);
+console.log('Proxy address:', proxyAddress);
+```
+
+This means:
+- Users can know their proxy address **before deployment**
+- The same user address yields the **same proxy address** across all chains
+- Funds can be sent to the proxy before it's deployed
+
+## Permissioned Actions Through Signatures
+
+Traditional account abstraction requires deploying and managing a smart contract wallet. COW Shed achieves similar benefits through **signature-based authorization**.
+
+### How It Works
+
+<Steps>
+  <Step title="User Signs Intent">
+    The user signs an EIP-712 message describing the hooks they want to execute
+  </Step>
+  
+  <Step title="CoW Protocol Settlement">
+    During order settlement, CoW Protocol calls the factory with the signed hooks
+  </Step>
+  
+  <Step title="Signature Verification">
+    The proxy verifies the signature matches the admin before executing hooks
+  </Step>
+  
+  <Step title="Execution">
+    Only after verification, the authenticated hooks are executed
+  </Step>
+</Steps>
+
+### Signature Authentication
+
+The system supports both **EOA** and **smart contract** signers:
+
+```solidity
+function authenticateHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    address user,
+    bytes calldata signature,
+    bytes32 domainSeparator
+) internal view returns (bool) {
+    verifyDeadline(deadline);
+    bytes32 toSign = hashToSign(calls, nonce, deadline, domainSeparator);
+
+    // Smart contract signer (EIP-1271)
+    if (user.code.length > 0) {
+        bool isAuthorized = IERC1271(user).isValidSignature(toSign, signature) 
+            == MAGIC_VALUE_1271;
+        return (isAuthorized);
+    }
+    // EOA signer (ECDSA)
+    else {
+        (bytes32 r, bytes32 s, uint8 v) = decodeEOASignature(signature);
+        address recovered = ECDSA.recover(toSign, v, r, s);
+        return user == recovered;
+    }
+}
+```
+
+## Benefits Over Traditional Approaches
+
+### 1. No Upfront Deployment
+
+<Tip>
+Unlike traditional smart contract wallets, users don't need to deploy their proxy upfront. It's deployed **lazily** when first needed, saving gas.
+</Tip>
+
+```solidity
+function _initializeProxy(address user, address proxy) internal returns (bool newlyDeployed) {
+    // Only deploy if it doesn't exist
+    if (proxy.code.length == 0) {
+        COWShedProxy newProxy = new COWShedProxy{salt: bytes32(uint256(uint160(user)))}(
+            implementation, user
+        );
+        COWShed(payable(proxy)).initialize(address(this));
+        emit COWShedBuilt(user, address(newProxy));
+        ownerOf[proxy] = user;
+        newlyDeployed = true;
+    }
+}
+```
+
+### 2. Backwards Compatible with EOAs
+
+Users can keep using their existing EOA wallets. The proxy extends their capabilities without requiring migration:
+
+```typescript
+// User signs with their regular wallet
+const hashToSign = shedSdk.hashToSignWithUser(
+  calls,
+  nonce,
+  BigInt(validTo),
+  userAddr
+);
+const signature = user.signingKey.sign(hashToSign);
+```
+
+### 3. Permissioned Operations
+
+The proxy enables operations that would be impossible or dangerous with direct order execution:
+
+<CardGroup cols={2}>
+  <Card title="Asset Management" icon="wallet">
+    Transfer assets from the proxy to other addresses or protocols
+  </Card>
+  <Card title="DeFi Integration" icon="coins">
+    Interact with lending protocols, add collateral, repay debt
+  </Card>
+  <Card title="Token Bridging" icon="bridge">
+    Bridge received tokens to other chains automatically
+  </Card>
+  <Card title="Staking" icon="layer-group">
+    Stake tokens immediately after receiving them
+  </Card>
+</CardGroup>
+
+### 4. Composable Operations
+
+Multiple operations can be batched in a single transaction:
+
+```solidity
+struct Call {
+    address target;
+    uint256 value;
+    bytes callData;
+    bool allowFailure;
+    bool isDelegateCall;
+}
+```
+
+**Example: Approve and Bridge**
+
+```typescript
+const calls: ICall[] = [
+  // Approve the bridge to spend tokens
+  {
+    target: USDC,
+    callData: fnCalldata(
+      'approve(address,uint256)',
+      ABI_CODER.encode(['address', 'uint256'], [GNOSIS_CHAIN_BRIDGE, MaxUint256])
+    ),
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+  // Bridge the tokens
+  {
+    target: WEIROLL_ADDRESS,
+    callData: encodeWeirollExecuteCall(weirollCommands, state),
+    value: 0n,
+    isDelegateCall: true,
+    allowFailure: false,
+  },
+];
+```
+
+## Use Cases Enabled by Account Abstraction
+
+### Pre-Hooks: Just-In-Time Operations
+
+Execute operations **before** order settlement:
+
+<Accordion title="Claim vested tokens and swap">
+  ```typescript
+  const calls: ICall[] = [
+    // Claim tokens from vesting contract
+    {
+      target: vestingContractAddr,
+      callData: fnCalldata(
+        'claim(address)',
+        ABI_CODER.encode(['address'], [userAddr])
+      ),
+      value: 0n,
+      isDelegateCall: false,
+      allowFailure: false,
+    },
+  ];
+  ```
+  
+  The vested tokens are claimed right before the swap executes.
+</Accordion>
+
+<Accordion title="Borrow and swap">
+  Borrow tokens from a lending protocol (e.g., MakerDAO) right before swapping them, enabling flash-loan-like behavior without the complexity.
+</Accordion>
+
+### Post-Hooks: Automated Actions
+
+Execute operations **after** order settlement:
+
+<Accordion title="Swap and bridge to L2">
+  ```typescript
+  const order: Order = {
+    sellToken: WETH,
+    buyToken: USDC,
+    receiver: proxyAddress, // Receive at proxy
+    sellAmount: amt,
+    buyAmount,
+    validTo,
+    // ...
+  };
+
+  const calls: ICall[] = [
+    // Approve bridge
+    { target: USDC, callData: approveCalldata, ... },
+    // Bridge tokens to Gnosis Chain
+    { target: GNOSIS_CHAIN_BRIDGE, callData: bridgeCalldata, ... },
+  ];
+  ```
+  
+  Tokens are automatically bridged after the swap completes.
+</Accordion>
+
+<Accordion title="Auto-stake rewards">
+  Automatically stake tokens received from a swap into a staking contract.
+</Accordion>
+
+## Comparison with Smart Contract Wallets
+
+| Feature | COW Shed Proxy | Smart Contract Wallet |
+|---------|----------------|----------------------|
+| **Deployment Cost** | Lazy (only when needed) | Upfront |
+| **EOA Compatible** | ✅ Yes | ❌ Requires migration |
+| **Signature Type** | EIP-712 + EIP-1271 | Varies |
+| **Upgrade Control** | User controlled | Varies |
+| **Integration** | CoW Protocol native | Requires custom logic |
+| **Gas Efficiency** | Optimized for hooks | General purpose |
+
+## Smart Contract Support (EIP-1271)
+
+COW Shed fully supports smart contract signers through EIP-1271:
+
+```solidity
+if (user.code.length > 0) {
+    bool isAuthorized = IERC1271(user).isValidSignature(toSign, signature) 
+        == MAGIC_VALUE_1271;
+    return (isAuthorized);
+}
+```
+
+This means:
+- **Gnosis Safe** users can use COW Shed
+- **Multisig wallets** are supported
+- **Any EIP-1271 compliant wallet** works seamlessly
+
+## Nonce Management for Flexibility
+
+Unlike traditional account abstraction with sequential nonces, COW Shed uses a **bitmap-based nonce system**:
+
+```solidity
+function _useNonce(bytes32 _nonce) internal {
+    if (_isNonceUsed(_nonce)) revert NonceAlreadyUsed();
+    _state().nonces.set(uint256(_nonce));
+}
+
+function _isNonceUsed(bytes32 _nonce) internal view returns (bool) {
+    return _state().nonces.get(uint256(_nonce));
+}
+```
+
+### Benefits
+
+<Steps>
+  <Step title="Parallel Execution">
+    Multiple orders with hooks can be executed out of order
+  </Step>
+  
+  <Step title="Revocable Signatures">
+    Users can revoke signatures by manually consuming nonces
+  </Step>
+  
+  <Step title="Gas Efficiency">
+    Sequential nonces save gas through bitmap optimization
+  </Step>
+</Steps>
+
+## Security Model
+
+The account abstraction model maintains strong security guarantees:
+
+<Warning>
+**User maintains full control:**
+- Only the user (admin) can authorize hook executions
+- Only the user can upgrade the proxy implementation
+- Only the user can revoke nonces
+</Warning>
+
+<Info>
+**Trusted execution during settlement:**
+The factory is trusted to execute hooks during CoW Protocol settlement, but this trust is limited - it can only execute hooks that the user has explicitly signed.
+</Info>
+
+## Getting Started
+
+To leverage COW Shed's account abstraction:
+
+```typescript
+import { CowShedSdk } from '@cowprotocol/cow-shed';
+
+// 1. Compute your proxy address
+const sdk = new CowShedSdk({ ... });
+const proxyAddress = sdk.computeProxyAddress(userAddress);
+
+// 2. Define your hooks
+const calls = [/* your operations */];
+
+// 3. Sign the hooks intent
+const hashToSign = sdk.hashToSignWithUser(calls, nonce, deadline, userAddress);
+const signature = await signer.signMessage(hashToSign);
+
+// 4. Include in CoW Protocol order
+const order = {
+  receiver: proxyAddress, // For post-hooks
+  // ...
+};
+```
+
+COW Shed brings the benefits of account abstraction to CoW Protocol users without the complexity of managing a full smart contract wallet.

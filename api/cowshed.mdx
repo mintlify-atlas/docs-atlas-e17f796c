@@ -1,0 +1,414 @@
+---
+title: "COWShed Contract"
+description: "Core proxy implementation contract"
+---
+
+The `COWShed` contract is the core implementation contract that handles authenticated hook execution, pre-signing functionality, and proxy lifecycle management.
+
+## Version
+
+```solidity
+string public constant VERSION = "2.1.0"
+```
+
+## State Management
+
+### initialize
+
+Initializes the COWShed proxy contract. Can only be called once.
+
+```solidity
+function initialize(address factory) external
+```
+
+<ParamField path="factory" type="address" required>
+  The factory address that will be set as the initial trusted executor
+</ParamField>
+
+<Note>
+  This function can only be called once. Subsequent calls will revert with `AlreadyInitialized()`.
+</Note>
+
+**Emits:** `TrustedExecutorChanged(address(0), factory)`
+
+**Errors:**
+- `AlreadyInitialized()` - If the contract has already been initialized
+
+---
+
+## Hook Execution
+
+### executeHooks
+
+Executes a series of calls after authenticating the signature, verifying the nonce isn't reused, and checking the deadline.
+
+```solidity
+function executeHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    bytes calldata signature
+) external
+```
+
+<ParamField path="calls" type="Call[]" required>
+  Array of calls to execute. Each Call contains:
+  - `target` (address): The contract to call
+  - `value` (uint256): ETH value to send
+  - `callData` (bytes): The call data
+  - `allowFailure` (bool): Whether to allow the call to fail
+  - `isDelegateCall` (bool): Whether to use delegatecall
+</ParamField>
+
+<ParamField path="nonce" type="bytes32" required>
+  Unique nonce to prevent replay attacks. Will be marked as used after execution.
+</ParamField>
+
+<ParamField path="deadline" type="uint256" required>
+  Unix timestamp after which the signature expires
+</ParamField>
+
+<ParamField path="signature" type="bytes" required>
+  EIP-712 signature from the admin authorizing the hook execution
+</ParamField>
+
+**Errors:**
+- `InvalidSignature()` - If the signature verification fails
+- `NonceAlreadyUsed()` - If the nonce has been used before
+
+---
+
+### trustedExecuteHooks
+
+Executes arbitrary calls without signature verification. Only callable by the admin or trusted executor.
+
+```solidity
+function trustedExecuteHooks(Call[] calldata calls) external
+```
+
+<ParamField path="calls" type="Call[]" required>
+  Array of calls to execute
+</ParamField>
+
+<Warning>
+  This function bypasses signature verification and should only be called by trusted parties.
+</Warning>
+
+**Errors:**
+- `OnlyTrustedRole()` - If caller is not admin or trusted executor
+
+---
+
+## Pre-Signing Functionality
+
+### preSignHooks
+
+On-chain signs a set of hooks. Once signed, the calls can be executed at any time until the deadline passes.
+
+```solidity
+function preSignHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    bool signed
+) external
+```
+
+<ParamField path="calls" type="Call[]" required>
+  Array of calls to pre-sign
+</ParamField>
+
+<ParamField path="nonce" type="bytes32" required>
+  Unique nonce for this pre-signature
+</ParamField>
+
+<ParamField path="deadline" type="uint256" required>
+  Unix timestamp after which the pre-signature expires
+</ParamField>
+
+<ParamField path="signed" type="bool" required>
+  Set to `true` to sign, `false` to revoke a signature
+</ParamField>
+
+<Note>
+  Only the admin can pre-sign hooks. Pre-sign storage must be set before calling this function.
+</Note>
+
+**Errors:**
+- `OnlyAdmin()` - If caller is not the admin
+- `PreSignStorageNotSet()` - If pre-sign storage has not been initialized
+
+---
+
+### executePreSignedHooks
+
+Executes a set of pre-signed hooks.
+
+```solidity
+function executePreSignedHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline
+) external
+```
+
+<ParamField path="calls" type="Call[]" required>
+  Array of calls that were previously pre-signed
+</ParamField>
+
+<ParamField path="nonce" type="bytes32" required>
+  The nonce used in the pre-signature
+</ParamField>
+
+<ParamField path="deadline" type="uint256" required>
+  The deadline from the pre-signature
+</ParamField>
+
+**Errors:**
+- `NotPreSigned()` - If the hooks were not pre-signed
+- `NonceAlreadyUsed()` - If the nonce has been used before
+
+---
+
+### isPreSignedHooks
+
+Checks if a set of hooks is pre-signed.
+
+```solidity
+function isPreSignedHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline
+) external view returns (bool)
+```
+
+<ParamField path="calls" type="Call[]" required>
+  Array of calls to check
+</ParamField>
+
+<ParamField path="nonce" type="bytes32" required>
+  The nonce to check
+</ParamField>
+
+<ParamField path="deadline" type="uint256" required>
+  The deadline to check
+</ParamField>
+
+<ResponseField name="return" type="bool">
+  Returns `true` if the hooks are pre-signed, `false` otherwise
+</ResponseField>
+
+---
+
+## Pre-Sign Storage Management
+
+### resetPreSignStorage
+
+Initializes or resets the pre-sign storage to a newly deployed storage contract.
+
+```solidity
+function resetPreSignStorage() external returns (IPreSignStorage)
+```
+
+<Note>
+  The first time this is called, it enables pre-signatures. Any call after that invalidates any pending pre-signature but keeps pre-signing enabled.
+</Note>
+
+<ResponseField name="return" type="IPreSignStorage">
+  The newly deployed pre-sign storage contract
+</ResponseField>
+
+**Emits:** `PreSignStorageChanged(address storageContract)`
+
+**Errors:**
+- `OnlyAdmin()` - If caller is not the admin
+
+---
+
+### setPreSignStorage
+
+Sets or disables the pre-sign storage contract.
+
+```solidity
+function setPreSignStorage(IPreSignStorage storageContract) external returns (IPreSignStorage)
+```
+
+<ParamField path="storageContract" type="IPreSignStorage" required>
+  Address of the IPreSignStorage contract, or `address(0)` to disable pre-signing
+</ParamField>
+
+<ResponseField name="return" type="IPreSignStorage">
+  The storage contract that was set
+</ResponseField>
+
+**Emits:** `PreSignStorageChanged(address storageContract)`
+
+**Errors:**
+- `OnlyAdmin()` - If caller is not the admin
+
+---
+
+### preSignStorage
+
+Gets the current pre-sign storage contract.
+
+```solidity
+function preSignStorage() external view returns (IPreSignStorage)
+```
+
+<ResponseField name="return" type="IPreSignStorage">
+  The current pre-sign storage contract address, or `address(0)` if disabled
+</ResponseField>
+
+---
+
+## Proxy Management
+
+### updateTrustedExecutor
+
+Updates the trusted executor address. Can only be called by the contract itself (via executeHooks).
+
+```solidity
+function updateTrustedExecutor(address who) external
+```
+
+<ParamField path="who" type="address" required>
+  The new trusted executor address
+</ParamField>
+
+<Warning>
+  This function can only be called by the contract itself through a hook execution.
+</Warning>
+
+**Emits:** `TrustedExecutorChanged(address previousExecutor, address newExecutor)`
+
+**Errors:**
+- `OnlySelf()` - If caller is not the contract itself
+
+---
+
+### updateImplementation
+
+Updates the implementation contract address for the proxy.
+
+```solidity
+function updateImplementation(address newImplementation) external
+```
+
+<ParamField path="newImplementation" type="address" required>
+  The new implementation contract address
+</ParamField>
+
+**Emits:** `Upgraded(address indexed implementation)`
+
+**Errors:**
+- `OnlyAdmin()` - If caller is not the admin
+
+---
+
+## Nonce Management
+
+### revokeNonce
+
+Revokes a given nonce, preventing it from being used in future hook executions.
+
+```solidity
+function revokeNonce(bytes32 nonce) external
+```
+
+<ParamField path="nonce" type="bytes32" required>
+  The nonce to revoke
+</ParamField>
+
+**Errors:**
+- `OnlyAdmin()` - If caller is not the admin
+- `NonceAlreadyUsed()` - If the nonce was already used
+
+---
+
+### nonces
+
+Checks if a nonce has been used.
+
+```solidity
+function nonces(bytes32 nonce) external view returns (bool)
+```
+
+<ParamField path="nonce" type="bytes32" required>
+  The nonce to check
+</ParamField>
+
+<ResponseField name="return" type="bool">
+  Returns `true` if the nonce has been used, `false` otherwise
+</ResponseField>
+
+---
+
+## View Functions
+
+### domainSeparator
+
+Returns the EIP-712 domain separator for the user proxy.
+
+```solidity
+function domainSeparator() public view returns (bytes32)
+```
+
+<ResponseField name="return" type="bytes32">
+  The EIP-712 domain separator
+</ResponseField>
+
+---
+
+### trustedExecutor
+
+Returns the address of the trusted executor.
+
+```solidity
+function trustedExecutor() external view returns (address)
+```
+
+<ResponseField name="return" type="address">
+  The trusted executor address that can execute arbitrary calls without signature verification
+</ResponseField>
+
+---
+
+## Events
+
+### TrustedExecutorChanged
+
+```solidity
+event TrustedExecutorChanged(address previousExecutor, address newExecutor)
+```
+
+Emitted when the trusted executor is updated.
+
+### Upgraded
+
+```solidity
+event Upgraded(address indexed implementation)
+```
+
+Emitted when the implementation contract is upgraded.
+
+### PreSignStorageChanged
+
+```solidity
+event PreSignStorageChanged(address indexed newStorage)
+```
+
+Emitted when the pre-sign storage contract is changed.
+
+---
+
+## Errors
+
+- `InvalidSignature()` - Signature verification failed
+- `OnlyTrustedRole()` - Caller is not admin or trusted executor
+- `OnlySelf()` - Function can only be called by the contract itself
+- `AlreadyInitialized()` - Contract has already been initialized
+- `OnlyAdmin()` - Caller is not the admin
+- `NotPreSigned()` - Hooks were not pre-signed
+- `NonceAlreadyUsed()` - Nonce has been used before
+- `PreSignStorageNotSet()` - Pre-sign storage has not been initialized

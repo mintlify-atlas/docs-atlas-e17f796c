@@ -1,0 +1,585 @@
+---
+title: "Signature Authentication"
+description: "EIP-712 signatures and authentication in COW Shed"
+---
+
+## Signature-Based Authentication
+
+COW Shed uses **cryptographic signatures** to authenticate hook executions. This ensures that only the proxy owner can authorize operations on their proxy, even when those operations are executed by third parties (like CoW Protocol solvers).
+
+## EIP-712 Typed Data Signing
+
+### What is EIP-712?
+
+EIP-712 is a standard for **typed structured data hashing and signing**. Unlike signing raw bytes, EIP-712 allows users to see exactly what they're signing in a human-readable format.
+
+<Info>
+When you sign hooks with EIP-712, your wallet shows you the structured data including the calls, nonce, and deadline - not just a random hash.
+</Info>
+
+### The ExecuteHooks Message Type
+
+COW Shed defines two EIP-712 types for hook execution:
+
+```solidity
+bytes32 internal constant CALL_TYPE_HASH = keccak256(
+    "Call(address target,uint256 value,bytes callData,bool allowFailure,bool isDelegateCall)"
+);
+
+bytes32 internal constant EXECUTE_HOOKS_TYPE_HASH = keccak256(
+    "ExecuteHooks(Call[] calls,bytes32 nonce,uint256 deadline)Call(address target,uint256 value,bytes callData,bool allowFailure,bool isDelegateCall)"
+);
+```
+
+The message structure is:
+
+```typescript
+interface ExecuteHooksMessage {
+  calls: Call[];      // Array of operations to execute
+  nonce: bytes32;     // Unique identifier to prevent replays
+  deadline: uint256;  // Timestamp after which signature expires
+}
+```
+
+### Domain Separator
+
+Each proxy has its own **domain separator** that includes:
+
+```solidity
+function domainSeparator() public view returns (bytes32) {
+    string memory name = "COWShed";
+    return keccak256(
+        abi.encode(
+            domainTypeHash, 
+            keccak256(bytes(name)), 
+            keccak256(bytes(VERSION)),  // "2.1.0"
+            block.chainid, 
+            address(this)               // Proxy address
+        )
+    );
+}
+```
+
+<Note>
+The domain separator ensures signatures are **chain-specific** and **proxy-specific**, preventing replay attacks across chains or proxies.
+</Note>
+
+### Hash Computation
+
+The final hash to sign combines the domain separator with the message hash:
+
+```solidity
+function hashToSign(
+    Call[] calldata calls, 
+    bytes32 nonce, 
+    uint256 deadline, 
+    bytes32 domainSeparator
+) internal pure returns (bytes32 _toSign) {
+    bytes32 messageHash = executeHooksMessageHash(calls, nonce, deadline);
+
+    assembly {
+        let freeMemoryPointer := mload(0x40)
+        mstore(0x00, 0x1901)                    // EIP-712 prefix
+        mstore(0x20, domainSeparator)
+        mstore(0x40, messageHash)
+        _toSign := keccak256(0x1e, 0x42)       // Hash the combined data
+        mstore(0x40, freeMemoryPointer)        // Restore free memory pointer
+    }
+}
+```
+
+The `0x1901` prefix is the EIP-712 standard marker.
+
+## EOA vs Smart Contract Signatures
+
+COW Shed supports both **Externally Owned Accounts (EOAs)** and **smart contracts** as proxy admins.
+
+### EOA Signatures (ECDSA)
+
+For EOAs, signatures use **ECDSA** (Elliptic Curve Digital Signature Algorithm):
+
+```solidity
+function authenticateHooks(
+    Call[] calldata calls,
+    bytes32 nonce,
+    uint256 deadline,
+    address user,
+    bytes calldata signature,
+    bytes32 domainSeparator
+) internal view returns (bool) {
+    verifyDeadline(deadline);
+    bytes32 toSign = hashToSign(calls, nonce, deadline, domainSeparator);
+
+    // EOA signer
+    if (user.code.length == 0) {
+        (bytes32 r, bytes32 s, uint8 v) = decodeEOASignature(signature);
+        address recovered = ECDSA.recover(toSign, v, r, s);
+        return user == recovered;
+    }
+    // Smart contract signer...
+}
+```
+
+#### EOA Signature Format
+
+EOA signatures are **65 bytes** encoded as `r || s || v`:
+
+```solidity
+function decodeEOASignature(bytes calldata signature) 
+    internal pure 
+    returns (bytes32 r, bytes32 s, uint8 v) 
+{
+    if (signature.length != 65) {
+        revert InvalidSignature();
+    }
+    uint256 mask = 0xff;
+    assembly ("memory-safe") {
+        r := calldataload(signature.offset)
+        s := calldataload(add(signature.offset, 0x20))
+        v := and(calldataload(add(signature.offset, 0x21)), mask)
+    }
+}
+```
+
+#### Creating EOA Signatures with the SDK
+
+```typescript
+import { CowShedSdk } from '@cowprotocol/cow-shed';
+
+// 1. Get hash to sign
+const hashToSign = shedSdk.hashToSignWithUser(
+  calls,
+  nonce,
+  BigInt(validTo),
+  userAddr
+);
+
+// 2. Sign with EOA
+const signature = user.signingKey.sign(hashToSign);
+
+// 3. Encode signature
+const encodedSignature = CowShedSdk.encodeEOASignature(
+  BigInt(signature.r),
+  BigInt(signature.s),
+  signature.v
+);
+```
+
+### Smart Contract Signatures (EIP-1271)
+
+For smart contract wallets (like Gnosis Safe), COW Shed uses **EIP-1271**:
+
+```solidity
+// Smart contract signer (EIP-1271)
+if (user.code.length > 0) {
+    bool isAuthorized = IERC1271(user).isValidSignature(toSign, signature) 
+        == MAGIC_VALUE_1271;
+    return (isAuthorized);
+}
+```
+
+#### The EIP-1271 Interface
+
+```solidity
+interface IERC1271 {
+    function isValidSignature(
+        bytes32 hash, 
+        bytes calldata signature
+    ) external view returns (bytes4);
+}
+```
+
+The contract returns `0x1626ba7e` (the magic value) if the signature is valid.
+
+<Tip>
+**Smart contract wallets** can implement custom signature validation logic, such as:
+- Multisig approval requirements
+- Time-locked approvals
+- Role-based permissions
+</Tip>
+
+### Detection Logic
+
+The system automatically detects whether the admin is an EOA or smart contract:
+
+```solidity
+if (user.code.length > 0) {
+    // Smart contract - use EIP-1271
+} else {
+    // EOA - use ECDSA
+}
+```
+
+## Nonce Management and Bitmap Implementation
+
+### Why Nonces?
+
+Nonces serve three critical purposes:
+
+<Steps>
+  <Step title="Replay Prevention">
+    Ensures each signed hook can only be executed once
+  </Step>
+  
+  <Step title="Parallel Execution">
+    Non-sequential nonces allow multiple orders to be in-flight simultaneously
+  </Step>
+  
+  <Step title="Signature Revocation">
+    Users can invalidate signatures by manually consuming nonces
+  </Step>
+</Steps>
+
+### Bitmap Implementation
+
+COW Shed uses a **bitmap** to track used nonces efficiently:
+
+```solidity
+struct State {
+    bool initialized;
+    address trustedExecutor;
+    LibBitmap.Bitmap nonces;  // Gas-efficient nonce storage
+    IPreSignStorage preSignStorage;
+}
+```
+
+#### How Bitmaps Work
+
+A bitmap stores each nonce as a single bit:
+
+```solidity
+function _useNonce(bytes32 _nonce) internal {
+    if (_isNonceUsed(_nonce)) revert NonceAlreadyUsed();
+    _state().nonces.set(uint256(_nonce));
+}
+
+function _isNonceUsed(bytes32 _nonce) internal view returns (bool) {
+    return _state().nonces.get(uint256(_nonce));
+}
+```
+
+<Info>
+**Gas Efficiency**: Sequential nonces that fall in the same 256-bit word save gas. Using nonces `0`, `1`, `2`, etc. is more efficient than random nonces.
+</Info>
+
+### Nonce Strategies
+
+**Sequential Nonces (Recommended for most users):**
+
+```typescript
+let currentNonce = 0;
+
+const nonce = ethers.zeroPadValue(ethers.toBeHex(currentNonce++), 32);
+```
+
+**Random Nonces (For parallel execution):**
+
+```typescript
+const nonce = ethers.hexlify(ethers.randomBytes(32));
+```
+
+**Named Nonces (For specific purposes):**
+
+```typescript
+const nonce = ethers.encodeBytes32String('claim-airdrop-2024');
+```
+
+### Manual Nonce Revocation
+
+Users can revoke signatures by consuming their nonces:
+
+```solidity
+function revokeNonce(bytes32 nonce) external onlyAdmin {
+    _useNonce(nonce);
+}
+```
+
+```typescript
+// Revoke a signature before it's used
+await cowShed.revokeNonce(nonce);
+```
+
+### Checking Nonce Status
+
+```solidity
+function nonces(bytes32 nonce) external view returns (bool) {
+    return _isNonceUsed(nonce);
+}
+```
+
+```typescript
+const isUsed = await cowShed.nonces(nonce);
+console.log('Nonce used:', isUsed);
+```
+
+## Pre-Signing Functionality
+
+For smart contracts or complex scenarios, COW Shed supports **on-chain pre-signing**.
+
+### What is Pre-Signing?
+
+Instead of providing a cryptographic signature, you can **pre-sign** hooks on-chain. This is especially useful for:
+
+- Smart contract wallets without EIP-1271 support
+- Automated systems that need to prepare signatures in advance
+- Cases where signature generation is complex or expensive
+
+### Pre-Sign Storage Architecture
+
+Pre-signed hashes are stored in a **separate storage contract**:
+
+```solidity
+contract PreSignStateStorage is IPreSignStorage {
+    address public immutable cowShed;
+    mapping(bytes32 => bool) public presignedHashes;
+
+    function setPreSigned(bytes32 hash, bool signed) external onlyCowShed {
+        presignedHashes[hash] = signed;
+        emit PreSigned(hash, signed);
+    }
+
+    function isPreSigned(bytes32 hash) external view returns (bool) {
+        return presignedHashes[hash];
+    }
+}
+```
+
+<Note>
+Pre-sign storage is separate from the main COWShed state, allowing users to clear all pre-signatures by deploying a new storage contract.
+</Note>
+
+### Enabling Pre-Signing
+
+First, initialize or reset the pre-sign storage:
+
+```solidity
+function resetPreSignStorage() external onlyAdmin returns (IPreSignStorage) {
+    PreSignStateStorage storageContract = new PreSignStateStorage(address(this));
+    _state().preSignStorage = storageContract;
+    emit PreSignStorageChanged(address(storageContract));
+    return storageContract;
+}
+```
+
+### Pre-Signing Hooks
+
+The admin can pre-sign hooks on-chain:
+
+```solidity
+function preSignHooks(
+    Call[] calldata calls, 
+    bytes32 nonce, 
+    uint256 deadline, 
+    bool signed  // true to sign, false to revoke
+) external onlyAdmin {
+    bytes32 hash = LibAuthenticatedHooks.executeHooksMessageHash(
+        calls, nonce, deadline
+    );
+
+    IPreSignStorage storageContract = _state().preSignStorage;
+    if (storageContract == EMPTY_PRE_SIGN_STORAGE) {
+        revert PreSignStorageNotSet();
+    }
+    storageContract.setPreSigned(hash, signed);
+}
+```
+
+### Executing Pre-Signed Hooks
+
+Pre-signed hooks can be executed without a signature:
+
+```solidity
+function executePreSignedHooks(
+    Call[] calldata calls, 
+    bytes32 nonce, 
+    uint256 deadline
+) external {
+    LibAuthenticatedHooks.verifyDeadline(deadline);
+
+    bytes32 hash = LibAuthenticatedHooks.executeHooksMessageHash(
+        calls, nonce, deadline
+    );
+
+    if (!_isPreSignedHash(hash)) {
+        revert NotPreSigned();
+    }
+
+    _executeCalls(calls, nonce);
+}
+```
+
+### Checking Pre-Sign Status
+
+```solidity
+function isPreSignedHooks(
+    Call[] calldata calls, 
+    bytes32 nonce, 
+    uint256 deadline
+) external view returns (bool) {
+    bytes32 hash = LibAuthenticatedHooks.executeHooksMessageHash(
+        calls, nonce, deadline
+    );
+    return _isPreSignedHash(hash);
+}
+```
+
+## Deadline Management
+
+Every signature includes a **deadline** to prevent old signatures from being used indefinitely.
+
+### Deadline Verification
+
+```solidity
+function verifyDeadline(uint256 deadline) internal view {
+    if (block.timestamp > deadline) {
+        revert DeadlineElapsed();
+    }
+}
+```
+
+### Setting Appropriate Deadlines
+
+```typescript
+// 2 hours from now
+const validTo = Math.floor(Date.now() / 1000) + 7200;
+
+// 1 day from now
+const validTo = Math.floor(Date.now() / 1000) + 86400;
+
+// Until a specific time
+const validTo = Math.floor(new Date('2024-12-31').getTime() / 1000);
+```
+
+<Warning>
+**Deadline Best Practices:**
+- Don't set deadlines too short - orders need time to be matched
+- Don't set deadlines too long - signatures shouldn't be valid indefinitely
+- For most orders, **2-24 hours** is appropriate
+</Warning>
+
+## Complete Signature Flow
+
+Here's the complete process from signature creation to verification:
+
+<Steps>
+  <Step title="Compute Message Hash">
+    ```solidity
+    bytes32 messageHash = executeHooksMessageHash(calls, nonce, deadline);
+    ```
+  </Step>
+  
+  <Step title="Compute Domain Separator">
+    ```solidity
+    bytes32 domain = domainSeparator();
+    ```
+  </Step>
+  
+  <Step title="Create Hash to Sign">
+    ```solidity
+    bytes32 toSign = keccak256(abi.encodePacked("\x19\x01", domain, messageHash));
+    ```
+  </Step>
+  
+  <Step title="Generate Signature">
+    ```typescript
+    const signature = await signer.signMessage(ethers.getBytes(hashToSign));
+    ```
+  </Step>
+  
+  <Step title="Submit to CoW Protocol">
+    Include signature in order hooks
+  </Step>
+  
+  <Step title="Verification on Settlement">
+    COWShed verifies signature during execution
+  </Step>
+  
+  <Step title="Consume Nonce">
+    Nonce is marked as used to prevent replays
+  </Step>
+</Steps>
+
+## Security Guarantees
+
+<CardGroup cols={2}>
+  <Card title="Replay Protection" icon="shield">
+    Nonces ensure signatures can only be used once
+  </Card>
+  
+  <Card title="Time-Bounded" icon="clock">
+    Deadlines prevent old signatures from being executed
+  </Card>
+  
+  <Card title="Chain-Specific" icon="link">
+    Domain separator prevents cross-chain replays
+  </Card>
+  
+  <Card title="Proxy-Specific" icon="user-lock">
+    Each proxy has unique domain separator
+  </Card>
+</CardGroup>
+
+## Example: Complete Signature Creation
+
+```typescript
+import { CowShedSdk, ICall } from '@cowprotocol/cow-shed';
+import { ethers } from 'ethers';
+
+// Initialize SDK
+const sdk = new CowShedSdk({
+  factoryAddress: '0x...',
+  implementationAddress: '0x...',
+  chainId: 1,
+  proxyCreationCode: '0x...',
+});
+
+// Define hooks
+const calls: ICall[] = [
+  {
+    target: '0x...',
+    callData: '0x...',
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+];
+
+// Create nonce (sequential for gas efficiency)
+const nonce = ethers.zeroPadValue(ethers.toBeHex(0), 32);
+
+// Set deadline (2 hours)
+const deadline = BigInt(Math.floor(Date.now() / 1000) + 7200);
+
+// Get hash to sign
+const hashToSign = sdk.hashToSignWithUser(
+  calls,
+  nonce,
+  deadline,
+  userAddress
+);
+
+// Sign (EOA)
+const signature = await signer.signMessage(ethers.getBytes(hashToSign));
+const sig = ethers.Signature.from(signature);
+const encodedSignature = CowShedSdk.encodeEOASignature(
+  BigInt(sig.r),
+  BigInt(sig.s),
+  sig.v
+);
+
+// Encode for factory
+const hooksCalldata = CowShedSdk.encodeExecuteHooksForFactory(
+  calls,
+  nonce,
+  deadline,
+  userAddress,
+  encodedSignature
+);
+
+// Use in CoW Protocol order
+const hooks = {
+  pre: [{ target: factory, callData: hooksCalldata, gasLimit: '1000000' }]
+};
+```
+
+The signature system in COW Shed provides robust security while maintaining flexibility for both EOA and smart contract users.

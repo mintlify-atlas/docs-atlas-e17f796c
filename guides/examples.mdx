@@ -1,0 +1,714 @@
+---
+title: "Example Use Cases"
+description: "Real-world examples of COW Shed usage"
+---
+
+## Overview
+
+COW Shed enables powerful use cases by combining CoW Protocol swaps with custom pre- and post-hooks. This guide explores three real-world examples from the COW Shed repository.
+
+## Running the Examples
+
+All examples are available in the `examples/` directory. To run them:
+
+```bash
+yarn ts-node examples/<example-name>.ts
+```
+
+Each example uses Anvil to fork mainnet and simulate the complete flow including order creation and settlement.
+
+<Tabs>
+
+<Tab title="JIT Borrowing">
+
+## Mint DAI and Swap
+
+This example demonstrates **just-in-time (JIT) borrowing** from MakerDAO's protocol using pre-hooks to borrow DAI immediately before swapping it.
+
+### Use Case
+
+A user wants to swap DAI to COW but doesn't have DAI readily available. Instead, they have WETH collateral deposited in MakerDAO. The pre-hook borrows DAI against this collateral right before the swap executes.
+
+### How It Works
+
+<Steps>
+
+<Step title="Setup collateral">
+The user deposits WETH as collateral in MakerDAO and authorizes the proxy to manage their position:
+
+```typescript
+const collateral = ethers.parseEther('10');
+const daiDebt = ethers.parseEther('8000');
+
+// Authorize proxy to manage MakerDAO position
+await vatHope(provider, user.address, proxyAddress);
+
+// Deposit WETH as collateral
+await approveToken(provider, WETH, user.address, ETH_A_JOIN, collateral);
+await joinEth(provider, user.address, collateral);
+```
+</Step>
+
+<Step title="Define pre-hooks">
+The pre-hooks borrow DAI from MakerDAO right before the swap:
+
+```typescript
+const calls: ICall[] = [
+  // 1. Create CDP and borrow DAI
+  {
+    target: VAT, // MakerDAO Vat contract
+    isDelegateCall: false,
+    value: 0n,
+    allowFailure: false,
+    callData: fnCalldata(
+      'frob(bytes32,address,address,address,int256,int256)',
+      ABI_CODER.encode(
+        ['bytes32', 'address', 'address', 'address', 'int256', 'int256'],
+        [ilk, user.address, user.address, proxyAddress, collateral, daiDebt]
+      )
+    ),
+  },
+  // 2. Approve DaiJoin to mint DAI
+  {
+    allowFailure: false,
+    target: VAT,
+    value: 0n,
+    isDelegateCall: false,
+    callData: fnCalldata(
+      'hope(address)',
+      ABI_CODER.encode(['address'], [DAI_JOIN])
+    ),
+  },
+  // 3. Withdraw DAI to user address
+  {
+    allowFailure: false,
+    target: DAI_JOIN,
+    value: 0n,
+    isDelegateCall: false,
+    callData: fnCalldata(
+      'exit(address,uint256)',
+      ABI_CODER.encode(['address', 'uint256'], [user.address, daiDebt])
+    ),
+  },
+];
+```
+</Step>
+
+<Step title="Sign and submit order">
+Sign the hooks and create the order:
+
+```typescript
+const nonce = ethers.encodeBytes32String('first');
+const validTo = Math.floor(new Date().getTime() / 1000) + 7200;
+
+// Sign hooks
+const hashToSign = shedSdk.hashToSignWithUser(
+  calls,
+  nonce,
+  BigInt(validTo),
+  user.address
+);
+
+const signature = user.signingKey.sign(hashToSign);
+const encodedSignature = CowShedSdk.encodeEOASignature(
+  BigInt(signature.r),
+  BigInt(signature.s),
+  signature.v
+);
+
+// Encode for factory
+const hooksCalldata = CowShedSdk.encodeExecuteHooksForFactory(
+  calls,
+  nonce,
+  BigInt(validTo),
+  user.address,
+  encodedSignature
+);
+
+// Define order with pre-hooks
+const order: Order = {
+  sellToken: DAI,
+  buyToken: COW,
+  receiver: user.address,
+  sellAmount: daiDebt,
+  buyAmount: ethers.parseEther('100'),
+  validTo,
+  appData: '',
+  feeAmount: 0n,
+  kind: OrderKind.SELL,
+  partiallyFillable: true,
+  sellTokenBalance: OrderBalance.ERC20,
+  buyTokenBalance: OrderBalance.ERC20,
+};
+
+const hooks = {
+  pre: [
+    {
+      target: factory,
+      callData: hooksCalldata,
+      gasLimit: '1000000000',
+    },
+  ],
+};
+```
+</Step>
+
+</Steps>
+
+### Key Insights
+
+<CardGroup cols={2}>
+
+<Card title="JIT Liquidity" icon="bolt">
+Borrow assets only when needed, minimizing interest payments and capital inefficiency.
+</Card>
+
+<Card title="Atomic Execution" icon="lock">
+The entire flow (borrow → swap) is atomic. If the swap fails, the borrow is reverted.
+</Card>
+
+</CardGroup>
+
+<Note>
+This pattern works with any lending protocol (Aave, Compound, etc.) that allows programmatic borrowing.
+</Note>
+
+</Tab>
+
+<Tab title="Cross-chain Swaps">
+
+## Swap and Bridge
+
+This example demonstrates **cross-chain swaps** by using post-hooks to bridge tokens immediately after a swap completes.
+
+### Use Case
+
+A user wants to swap WETH to USDC on Ethereum mainnet and immediately bridge the USDC to Gnosis Chain, all in a single transaction flow.
+
+### How It Works
+
+<Steps>
+
+<Step title="Set receiver as proxy">
+The swap output is sent to the proxy address instead of the user:
+
+```typescript
+const proxyAddress = shedSdk.computeProxyAddress(user.address);
+
+const order: Order = {
+  sellToken: WETH,
+  buyToken: USDC,
+  receiver: proxyAddress, // Receive at proxy
+  sellAmount: ethers.parseEther('1'),
+  buyAmount: 10_000_000n,
+  validTo,
+  // ... other fields
+};
+```
+</Step>
+
+<Step title="Use Weiroll for dynamic amounts">
+Since the exact swap output isn't known at signing time, [Weiroll](https://github.com/weiroll/weiroll) is used to dynamically query the balance:
+
+```typescript
+// Weiroll commands to:
+// 1. Query USDC balance of proxy
+// 2. Bridge the exact balance amount
+const weirollCommands = [
+  // balanceOf(address) -> uint256
+  encodeCommand(
+    fnSelector('balanceOf(address)'),
+    encodeFlag(false, false, CallType.StaticCall),
+    encodeInput(
+      encodeInputArg(true, 0), // Query proxy address
+      END_OF_ARGS,
+      END_OF_ARGS,
+      END_OF_ARGS,
+      END_OF_ARGS,
+      END_OF_ARGS
+    ),
+    encodeInputArg(true, 1), // Store result in state[1]
+    USDC
+  ),
+  // relayTokens(address token, address recipient, uint256 amount)
+  encodeCommand(
+    fnSelector('relayTokens(address,address,uint256)'),
+    encodeFlag(false, false, CallType.Call),
+    encodeInput(
+      encodeInputArg(true, 2), // token = USDC (from state[2])
+      encodeInputArg(true, 0), // recipient = user (from state[0])
+      encodeInputArg(true, 1), // amount = balance (from state[1])
+      END_OF_ARGS,
+      END_OF_ARGS,
+      END_OF_ARGS
+    ),
+    END_OF_ARGS,
+    GNOSIS_CHAIN_BRIDGE
+  ),
+];
+
+const state = [
+  hexZeroPad(proxyAddress, 32), // [0] = proxy address
+  '0x',                          // [1] = will store balance
+  hexZeroPad(USDC, 32),         // [2] = USDC address
+];
+```
+</Step>
+
+<Step title="Define post-hooks">
+The post-hooks approve the bridge and execute the Weiroll script:
+
+```typescript
+const calls: ICall[] = [
+  // 1. Approve bridge to spend USDC
+  {
+    target: USDC,
+    callData: fnCalldata(
+      'approve(address,uint256)',
+      ABI_CODER.encode(
+        ['address', 'uint256'],
+        [GNOSIS_CHAIN_BRIDGE, MaxUint256]
+      )
+    ),
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+  // 2. Execute Weiroll script to bridge
+  {
+    target: WEIROLL_ADDRESS,
+    callData: encodeWeirollExecuteCall(weirollCommands, state),
+    value: 0n,
+    isDelegateCall: true, // Delegate call to Weiroll
+    allowFailure: false,
+  },
+];
+```
+</Step>
+
+<Step title="Submit with post-hooks">
+Sign and submit the order with post-hooks:
+
+```typescript
+const hooks = {
+  post: [
+    {
+      target: factory,
+      callData: hooksCalldata,
+      gasLimit: gasLimit.toString(),
+    },
+  ],
+};
+
+await createOrder(provider, order, hooks, user.address);
+```
+</Step>
+
+</Steps>
+
+### Key Insights
+
+<CardGroup cols={2}>
+
+<Card title="Dynamic Amounts" icon="arrow-trend-up">
+Weiroll enables handling unknown swap outputs by querying balances at execution time.
+</Card>
+
+<Card title="Single Transaction UX" icon="wand-magic-sparkles">
+Users sign once for both the swap and bridge, avoiding multiple transaction confirmations.
+</Card>
+
+</CardGroup>
+
+<Tip>
+This pattern works with any bridge (LayerZero, Across, Stargate, etc.) that accepts standard token transfers.
+</Tip>
+
+</Tab>
+
+<Tab title="Claim and Swap">
+
+## Claim Vested Tokens and Swap
+
+This example demonstrates **claiming vested tokens** using pre-hooks to unlock tokens from a vesting contract immediately before swapping them.
+
+### Use Case
+
+A user has WETH tokens vesting in a Llama Pay contract. They want to claim the vested tokens and immediately swap them to COW without manually claiming first.
+
+### How It Works
+
+<Steps>
+
+<Step title="Setup vesting">
+For the example, a vesting contract is created:
+
+```typescript
+const amount = parseEther('1');
+const vestingDuration = 500n; // 500 seconds
+
+const vestingContractAddr = await createVest(
+  provider,
+  funder,
+  WETH,
+  user.address,
+  amount,
+  vestingDuration
+);
+
+// Fast forward time to make tokens claimable
+await provider.send('evm_increaseTime', [501]);
+```
+</Step>
+
+<Step title="Define pre-hooks to claim">
+The pre-hook claims all vested tokens:
+
+```typescript
+const calls: ICall[] = [
+  {
+    target: vestingContractAddr,
+    callData: fnCalldata(
+      'claim(address)',
+      ABI_CODER.encode(['address'], [user.address])
+    ),
+    value: 0n,
+    isDelegateCall: false,
+    allowFailure: false,
+  },
+];
+```
+
+<Info>
+The claim transfers tokens directly to the user's address, making them available for the subsequent swap.
+</Info>
+</Step>
+
+<Step title="Create order with pre-hooks">
+Sign the hooks and create the swap order:
+
+```typescript
+const nonce = ethers.encodeBytes32String('first');
+const validTo = Math.floor(new Date().getTime() / 1000) + 7200;
+
+// Sign hooks
+const hashToSign = shedSdk.hashToSignWithUser(
+  calls,
+  nonce,
+  BigInt(validTo),
+  user.address
+);
+
+const signature = user.signingKey.sign(hashToSign);
+const encodedSignature = CowShedSdk.encodeEOASignature(
+  BigInt(signature.r),
+  BigInt(signature.s),
+  signature.v
+);
+
+const hooksCalldata = CowShedSdk.encodeExecuteHooksForFactory(
+  calls,
+  nonce,
+  BigInt(validTo),
+  user.address,
+  encodedSignature
+);
+
+// Create order
+const order: Order = {
+  sellToken: WETH,
+  buyToken: COW,
+  receiver: user.address,
+  sellAmount: amount,
+  buyAmount: parseEther('1000'),
+  validTo,
+  appData: '',
+  feeAmount: 0n,
+  kind: OrderKind.SELL,
+  partiallyFillable: true,
+  sellTokenBalance: OrderBalance.ERC20,
+  buyTokenBalance: OrderBalance.ERC20,
+};
+
+const hooks = {
+  pre: [
+    {
+      target: factory,
+      callData: hooksCalldata,
+      gasLimit: '1000000000',
+    },
+  ],
+};
+```
+</Step>
+
+<Step title="Verify execution">
+After order settlement, verify tokens were claimed and swapped:
+
+```typescript
+// Check claim event
+const claimedLog = settleTx!.logs.find((log) => {
+  return log.address.toLowerCase() === vestingContractAddr.toLowerCase();
+});
+
+const amountClaimed = ABI_CODER.decode(['uint256'], claimedLog.data)[0];
+console.log(`Claimed ${amountClaimed} tokens`);
+
+// Check COW balance
+const receiverCOWBalance = await getTokenBalance(provider, COW, user.address);
+console.log('COW balance after swap:', receiverCOWBalance.toString());
+```
+</Step>
+
+</Steps>
+
+### Key Insights
+
+<CardGroup cols={2}>
+
+<Card title="Automated Claiming" icon="robot">
+No need to manually claim before swapping. The entire flow is automated.
+</Card>
+
+<Card title="Gas Optimization" icon="gauge-high">
+Combine claiming and swapping in a single transaction, saving gas and reducing steps.
+</Card>
+
+</CardGroup>
+
+<Note>
+This pattern works with any vesting contract (Team tokens, investor vests, airdrops, etc.) that exposes a claim function.
+</Note>
+
+</Tab>
+
+</Tabs>
+
+## Common Patterns
+
+### Pattern 1: JIT Operations
+
+Execute actions **just-in-time** before a swap:
+
+```typescript
+// Pre-hooks: Perform JIT operation
+const preHooks = [
+  borrowTokens(),    // Borrow from lending protocol
+  claimRewards(),    // Claim rewards from staking
+  unwrapTokens(),    // Unwrap wrapped tokens
+];
+```
+
+<CardGroup cols={2}>
+
+<Card title="Benefits" icon="circle-check">
+- Minimize capital lockup
+- Reduce interest payments
+- Optimize gas usage
+</Card>
+
+<Card title="Use Cases" icon="lightbulb">
+- Lending protocols (Aave, Compound)
+- Vesting contracts
+- Staking rewards
+</Card>
+
+</CardGroup>
+
+### Pattern 2: Output Processing
+
+Process swap outputs **immediately** after receiving them:
+
+```typescript
+// Set receiver to proxy
+order.receiver = proxyAddress;
+
+// Post-hooks: Process the output
+const postHooks = [
+  bridgeTokens(),       // Bridge to another chain
+  stakeTokens(),        // Stake in yield protocol
+  repayDebt(),          // Repay outstanding debt
+  distributeTokens(),   // Split among recipients
+];
+```
+
+<CardGroup cols={2}>
+
+<Card title="Benefits" icon="circle-check">
+- Single transaction UX
+- Atomic execution
+- No token exposure
+</Card>
+
+<Card title="Use Cases" icon="lightbulb">
+- Cross-chain bridges
+- Yield strategies
+- Debt management
+</Card>
+
+</CardGroup>
+
+### Pattern 3: Multi-step Flows
+
+Combine pre-hooks and post-hooks for complex flows:
+
+```typescript
+const hooks = {
+  pre: [
+    claimTokens(),      // 1. Claim vested tokens
+    borrowMore(),       // 2. Borrow additional funds
+  ],
+  post: [
+    bridgeOutput(),     // 3. Bridge swap output
+    stakeRemaining(),   // 4. Stake remaining balance
+  ],
+};
+```
+
+## Gas Considerations
+
+<Warning>
+Pre-hooks and post-hooks consume gas. Always set appropriate gas limits:
+
+```typescript
+const hooks = {
+  pre: [
+    {
+      target: factory,
+      callData: hooksCalldata,
+      gasLimit: '2000000', // Set appropriate limit
+    },
+  ],
+};
+```
+</Warning>
+
+### Estimating Gas
+
+For complex hooks (like bridging with Weiroll), estimate gas dynamically:
+
+```typescript
+const gasLimit = await estimateGasForExecuteHooks(
+  provider,
+  factory,
+  hooksCalldata,
+  setupFunction,
+  cleanupFunction
+);
+```
+
+## Security Best Practices
+
+<AccordionGroup>
+
+<Accordion title="Verify all target contracts">
+Only call trusted, verified contracts in your hooks. Malicious contracts can drain your proxy.
+
+```typescript
+// Good: Call verified, audited contracts
+{
+  target: VERIFIED_BRIDGE_ADDRESS,
+  // ...
+}
+
+// Bad: Call unknown or unverified contracts
+{
+  target: RANDOM_ADDRESS,
+  // ...
+}
+```
+</Accordion>
+
+<Accordion title="Use allowFailure carefully">
+Setting `allowFailure: true` means the hook can fail without reverting the transaction. Use this only for optional operations:
+
+```typescript
+// Critical operation - must not fail
+{
+  target: LENDING_PROTOCOL,
+  callData: borrowCalldata,
+  allowFailure: false, // Revert if this fails
+}
+
+// Optional operation - can fail
+{
+  target: NOTIFICATION_SERVICE,
+  callData: notifyCalldata,
+  allowFailure: true, // Continue even if this fails
+}
+```
+</Accordion>
+
+<Accordion title="Manage nonces properly">
+Each nonce can only be used once. Track your nonces to prevent replay attacks:
+
+```typescript
+// Use unique nonces
+const nonce1 = ethers.encodeBytes32String('order-1');
+const nonce2 = ethers.encodeBytes32String('order-2');
+
+// Or use sequential nonces for gas savings
+const nonce = ethers.zeroPadValue(ethers.toBeHex(orderCount), 32);
+```
+</Accordion>
+
+<Accordion title="Set reasonable deadlines">
+Deadlines prevent hooks from being executed too late:
+
+```typescript
+// Good: Reasonable deadline
+const validTo = Math.floor(Date.now() / 1000) + 3600; // 1 hour
+
+// Bad: Very long deadline
+const validTo = Math.floor(Date.now() / 1000) + 86400 * 365; // 1 year
+```
+</Accordion>
+
+</AccordionGroup>
+
+## Testing Your Hooks
+
+Test hooks thoroughly before production:
+
+```bash
+# Run example to verify flow
+yarn ts-node examples/mintDaiAndSwap.ts
+
+# Run against mainnet fork
+forge test --fork-url $MAINNET_RPC_URL
+
+# Run with detailed traces
+forge test -vvvv
+```
+
+<Tip>
+Use Anvil to fork mainnet and test against real protocols:
+
+```typescript
+await withAnvilProvider(async (provider) => {
+  // Your test logic here
+}, blockNumber);
+```
+</Tip>
+
+## Next Steps
+
+<CardGroup cols={2}>
+
+<Card title="Integration Guide" icon="plug" href="/guides/integration">
+Learn how to integrate these patterns into your application
+</Card>
+
+<Card title="Deployment Guide" icon="rocket" href="/guides/deployment">
+Deploy COW Shed contracts to new networks
+</Card>
+
+<Card title="View Source Code" icon="github" href="https://github.com/cowprotocol/cow-shed/tree/main/examples">
+Explore the complete example implementations
+</Card>
+
+<Card title="CoW Protocol Docs" icon="book" href="https://docs.cow.fi">
+Learn more about CoW Protocol and order hooks
+</Card>
+
+</CardGroup>

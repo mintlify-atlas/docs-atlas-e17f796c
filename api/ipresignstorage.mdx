@@ -1,0 +1,81 @@
+---
+title: "IPreSignStorage Interface"
+description: "Interface for pre-signature storage management"
+---
+
+The `IPreSignStorage` interface defines a simple storage mechanism for managing pre-signed hashes. This interface enables on-chain signature authorization, allowing users to approve actions without requiring an off-chain signature at execution time.
+
+## Purpose
+
+Pre-signing is useful when:
+- You want to authorize actions on-chain in advance
+- You need to reduce execution complexity by removing signature verification
+- You want to enable third-party execution of pre-approved actions
+- You need to batch authorize multiple operations
+
+## Implementing Contracts
+
+This interface is implemented by:
+- `PreSignStateStorage` - Separate storage contract for managing pre-signed hashes
+
+<Note>
+The storage is kept separate from the main COW Shed contract to allow users to easily clear all pre-signatures by deploying a new storage contract via `resetPreSignStorage()`.
+</Note>
+
+## Functions
+
+### setPreSigned
+
+Pre-sign a hash, or revoke a pre-signature.
+
+```solidity
+function setPreSigned(bytes32 hash, bool signed) external;
+```
+
+<ParamField path="hash" type="bytes32">
+  The hash to pre-sign or revoke
+</ParamField>
+
+<ParamField path="signed" type="bool">
+  Set to `true` to pre-sign the hash, `false` to revoke the pre-signature
+</ParamField>
+
+<Note>
+In the `PreSignStateStorage` implementation, this function can only be called by the associated COW Shed contract.
+</Note>
+
+### isPreSigned
+
+Check if a hash is pre-signed or not.
+
+```solidity
+function isPreSigned(bytes32 hash) external view returns (bool);
+```
+
+<ParamField path="hash" type="bytes32">
+  The hash to check
+</ParamField>
+
+<ResponseField name="bool" type="bool">
+  Returns `true` if the hash is pre-signed, `false` otherwise
+</ResponseField>
+
+## Usage Pattern
+
+Typical workflow for pre-signing:
+
+1. **Enable pre-signing**: Call `resetPreSignStorage()` or `setPreSignStorage()` on the COW Shed to set up storage
+2. **Pre-sign actions**: Call `preSignHooks()` on the COW Shed to authorize specific calls on-chain
+3. **Execute**: Anyone can call `executePreSignedHooks()` to execute the pre-signed calls
+4. **Revoke**: Call `preSignHooks()` with `signed=false` to revoke a specific pre-signature, or call `resetPreSignStorage()` to invalidate all pre-signatures
+
+<Warning>
+Pre-signatures remain valid until explicitly revoked or until the storage contract is reset. Always revoke pre-signatures that are no longer needed.
+</Warning>
+
+## Security Considerations
+
+- Pre-signatures bypass the need for off-chain signature verification
+- The hash includes the nonce and deadline, providing replay protection and time-based expiry
+- Only the COW Shed admin can create or revoke pre-signatures via the storage contract
+- Resetting the storage contract invalidates all existing pre-signatures at once

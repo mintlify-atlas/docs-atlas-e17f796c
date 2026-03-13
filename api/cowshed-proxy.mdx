@@ -1,0 +1,192 @@
+---
+title: "COWShedProxy Contract"
+description: "Minimal proxy contract for user accounts"
+---
+
+The `COWShedProxy` contract is a transparent proxy implementation that forwards calls to the COWShed implementation contract while maintaining user-specific storage.
+
+## Overview
+
+COWShedProxy uses the transparent proxy pattern with an immutable admin address. It forwards all calls to the implementation contract except for specific admin functions.
+
+<Note>
+  The proxy uses EIP-1967 storage slots to store the implementation address, ensuring it doesn't collide with the implementation's storage layout.
+</Note>
+
+---
+
+## Constructor
+
+Creates a new COWShedProxy instance.
+
+```solidity
+constructor(address implementation, address admin_)
+```
+
+<ParamField path="implementation" type="address" required>
+  The address of the COWShed implementation contract to proxy to
+</ParamField>
+
+<ParamField path="admin_" type="address" required>
+  The admin address (typically the user who owns this proxy)
+</ParamField>
+
+<Note>
+  The admin address is stored as an immutable variable for gas efficiency. It cannot be changed after deployment.
+</Note>
+
+---
+
+## State Variables
+
+### ADMIN
+
+```solidity
+address internal immutable ADMIN
+```
+
+The immutable admin address set during construction. This is the owner of the proxy.
+
+---
+
+## Functions
+
+### updateImplementation
+
+Updates the implementation contract address. Uses transparent proxy pattern.
+
+```solidity
+function updateImplementation(address newImplementation) external
+```
+
+<ParamField path="newImplementation" type="address" required>
+  The new implementation contract address to proxy to
+</ParamField>
+
+<Note>
+  This function uses the transparent proxy pattern:
+  - If called by the admin, it updates the implementation
+  - If called by anyone else, it forwards the call to the current implementation
+</Note>
+
+**Emits:** `Upgraded(address indexed implementation)` when called by admin
+
+---
+
+### admin
+
+Returns the admin address of the proxy. Uses transparent proxy pattern.
+
+```solidity
+function admin() external returns (address)
+```
+
+<ResponseField name="return" type="address">
+  The admin address
+</ResponseField>
+
+<Note>
+  This function uses the transparent proxy pattern:
+  - If called by the proxy itself, it returns the immutable ADMIN address
+  - If called by anyone else, it forwards the call to the implementation
+  
+  This allows the implementation contract to query the admin without using storage.
+</Note>
+
+---
+
+### fallback
+
+Default fallback function that proxies calls to the implementation.
+
+```solidity
+fallback() external payable override
+```
+
+<Warning>
+  The fallback will revert with `InvalidInitialization()` if the proxy has not been initialized and the call is not to the `initialize` function.
+</Warning>
+
+**Errors:**
+- `InvalidInitialization()` - If the proxy is not initialized and the call is not to `initialize()`
+
+---
+
+### receive
+
+Receive function for accepting ETH transfers.
+
+```solidity
+receive() external payable
+```
+
+<Warning>
+  Will revert with `InvalidInitialization()` if the proxy has not been initialized.
+</Warning>
+
+**Errors:**
+- `InvalidInitialization()` - If the proxy is not initialized
+
+---
+
+## Transparent Proxy Pattern
+
+The COWShedProxy implements the transparent proxy pattern with the following behavior:
+
+### For `updateImplementation(address)` function:
+- **Admin calls**: Updates the implementation address and emits `Upgraded` event
+- **Non-admin calls**: Forwards to the current implementation
+
+### For `admin()` function:
+- **Self calls**: Returns the immutable ADMIN address
+- **External calls**: Forwards to the current implementation
+
+### For all other calls:
+- Forwards to the current implementation via `delegatecall`
+- Preserves the proxy's storage context
+- Requires the proxy to be initialized (except for `initialize()` calls)
+
+---
+
+## Initialization
+
+The proxy requires initialization before it can be used. Until `COWShed.initialize()` is called:
+
+- All calls except `initialize()` will revert with `InvalidInitialization()`
+- This prevents the proxy from being used before proper setup
+
+<Note>
+  Initialization is handled by the COWShedFactory when deploying new proxies.
+</Note>
+
+---
+
+## Storage Layout
+
+The proxy uses EIP-1967 storage slots to avoid collisions:
+
+```solidity
+// Implementation storage slot
+bytes32 constant IMPLEMENTATION_STORAGE_SLOT = 
+    0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc
+```
+
+This is `bytes32(uint256(keccak256('eip1967.proxy.implementation')) - 1)`
+
+---
+
+## Events
+
+### Upgraded
+
+```solidity
+event Upgraded(address indexed implementation)
+```
+
+Emitted when the implementation contract is upgraded by the admin.
+
+---
+
+## Errors
+
+- `InvalidInitialization()` - Proxy is not initialized and the call is not to `initialize()`
