@@ -1,0 +1,100 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "COW Shed",
+  "projectDescription": "A gas-efficient, address-bound account abstraction for permissioned hooks on CoW Protocol",
+  "theme": "aspen",
+  "primaryColor": "#22bd7a",
+  "lightColor": "#0f0d51",
+  "darkColor": "#cee1df",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/architecture",
+              "concepts/account-abstraction",
+              "concepts/hooks",
+              "concepts/signatures"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/integration",
+              "guides/deployment",
+              "guides/examples"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/networks",
+              "deployment/verification"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Contracts",
+            "pages": [
+              "api/cowshed",
+              "api/cowshed-factory",
+              "api/cowshed-proxy",
+              "api/cowshed-composable-cow"
+            ]
+          },
+          {
+            "group": "Libraries",
+            "pages": [
+              "api/lib-authenticated-hooks",
+              "api/lib-cow-order"
+            ]
+          },
+          {
+            "group": "Interfaces",
+            "pages": [
+              "api/icowauthhook",
+              "api/ipresignstorage"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Deterministic proxy deployment using CREATE2",
+    "EIP-712 signature-based hook authentication",
+    "Pre-hook and post-hook execution for CoW Protocol orders",
+    "Flexible nonce management with bitmap implementation",
+    "Support for both EOA and smart contract signatures (EIP-1271)",
+    "Gas-efficient account abstraction",
+    "Multi-chain deployments with consistent addresses"
+  ],
+  "publicApiSurface": [
+    "COWShed.executeHooks()",
+    "COWShed.trustedExecuteHooks()",
+    "COWShed.preSignHooks()",
+    "COWShed.executePreSignedHooks()",
+    "COWShed.updateTrustedExecutor()",
+    "COWShed.updateImplementation()",
+    "COWShed.revokeNonce()",
+    "COWShedFactory.initializeProxy()",
+    "COWShedFactory.executeHooks()",
+    "COWShedFactory.proxyOf()",
+    "LibAuthenticatedHooks.authenticateHooks()",
+    "LibAuthenticatedHooks.executeCalls()"
+  ]
+}
